@@ -496,6 +496,8 @@ const Sim = (() => {
   let cur = 0, master = 0.8, talk = 1, pending = null, sceneOn = null, extras = [];
   let started = [], holds = new Map(), heldPlay = new Map(), pressed = new Set(), lastFile = new Map();
   let timer = null, keys = [], lastPress = 0, dimmed = false;
+  // what the page can see about sound problems, shown under the grid
+  const diag = { failed: [], tap: "", result: "" };
   const opt = (k) => build.options[k] !== false;
   const S = (k) => {
     let v = build.settings[k];
@@ -513,7 +515,7 @@ const Sim = (() => {
       .then((r) => { if (!r.ok) throw new Error("convert failed"); return r.arrayBuffer(); })
       .then((a) => ctx.decodeAudioData(a))
       .then((buf) => { buffers.set(src, buf); return buf; })
-      .catch((e) => { buffers.set(src, null); console.warn(src, e); return null; });
+      .catch((e) => { buffers.set(src, null); diag.failed.push((e && e.message) || String(e)); console.warn(src, e); return null; });
     buffers.set(src, p);
     return p;
   }
@@ -528,6 +530,7 @@ const Sim = (() => {
     let done = 0;
     $("#simStatus").textContent = list.length ? `Loading sounds 0/${list.length}…` : "";
     await Promise.all(list.map((s) => Promise.resolve(load(s)).then(() => { done++; $("#simStatus").textContent = done < list.length ? `Loading sounds ${done}/${list.length}…` : "Ready."; })));
+    if (diag.failed.length) $("#simStatus").textContent = `Ready, but ${diag.failed.length} of ${list.length} sounds can't play in this browser (${diag.failed[0]}).`;
     if (!timer) timer = setInterval(tick, 10);
   }
   function reset() {
@@ -558,7 +561,7 @@ const Sim = (() => {
     if (loop == null) loop = !!b.loop;
     if (level == null) level = b.volume != null ? b.volume / 100 : b.type === "music" ? build.settings.music_level : build.settings.effect_level;
     const buf = buffers.get(src);
-    if (!buf || buf instanceof Promise) { load(src); return false; }
+    if (!buf || buf instanceof Promise) { diag.result = buf === null ? "sound failed to load" : "sound still loading"; load(src); return false; }
     stopVoice(v, false);
     const vo = voices[v];
     vo.node = ctx.createBufferSource(); vo.node.buffer = buf; vo.node.loop = loop;
@@ -567,6 +570,7 @@ const Sim = (() => {
     vo.gain.gain.value = vo.now * master * talk;
     const me = vo.node; me.onended = () => { if (vo.node === me) vo.ended = true; };
     vo.node.start();
+    diag.result = "playing";
     if (v !== 0) { started = started.filter((x) => x !== v); started.push(v); }
     return true;
   }
@@ -603,7 +607,7 @@ const Sim = (() => {
     } else if (b.type === "music") {
       if (pending && pending[0] === "music" && same(pending[1], slot)) pending = null;
       else if (same(voices[0].slot, slot) && !voices[0].fading) fadeOut([0]);
-      else { fadeOut([0]); pending = ["music", slot]; }
+      else { fadeOut([0]); pending = ["music", slot]; diag.result = "music queued"; }
     } else {
       let voice = null;
       for (const v of EFFECTS) {
@@ -674,8 +678,8 @@ const Sim = (() => {
     const el = $("#simBoard"); el.innerHTML = ""; keys = [];
     for (let n = 1; n <= 32; n++) {
       const k = h("div", { class: "simkey" });
-      const down = (e) => { e.preventDefault(); if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); press(n, true); };
-      const up = () => { k.classList.remove("down"); press(n, false); };
+      const down = (e) => { e.preventDefault(); if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started"; press(n, true); };
+      const up = (e) => { if (e && e.type === "pointercancel") diag.result += ", then cancelled"; k.classList.remove("down"); press(n, false); };
       k.addEventListener("pointerdown", (e) => { try { k.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ } down(e); });
       k.addEventListener("pointerup", up); k.addEventListener("pointercancel", up);
       el.append(k); keys.push(k);
@@ -700,10 +704,12 @@ const Sim = (() => {
       const n2 = parseInt(hex.slice(1), 16);
       const f = (x) => Math.round(Math.min(255, x * s * bright * 1.4));
       k.style.background = col ? `rgb(${f((n2 >> 16) & 255)},${f((n2 >> 8) & 255)},${f(n2 & 255)})` : "#111";
-      k.textContent = b ? (b.label || labelFromSound(b) || "") : "";
+      k.textContent = labelText(b);
     }
     $("#simBank").textContent = String(cur + 1) + " of " + banks().length;
     $("#simVol").textContent = Math.round(master * 100) + "%" + (talk < 0.99 ? " (ducked)" : "");
+    const dg = $("#simDiag");
+    if (dg) dg.textContent = `Browser sound: ${ctx ? ctx.state : "not started"}${diag.tap ? ` · last tap: ${diag.tap} → ${diag.result}` : ""}`;
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
   $("#simReset").onclick = () => { reset(); drawBoard(); };
