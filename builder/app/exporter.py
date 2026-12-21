@@ -108,6 +108,10 @@ def build_plan(build, color_names):
                 fade = b.get("fade")
                 if isinstance(fade, bool):  # only when set; else the fades option
                     item["fade"] = fade
+                if b.get("mode") in ("toggle", "loop", "hold", "instant", "playlist"):
+                    item["mode"] = b["mode"]
+                if isinstance(b.get("hold_loop"), bool):
+                    item["hold_loop"] = b["hold_loop"]
                 for k in ("fade_in", "fade_out"):  # each only when set
                     if isinstance(b.get(k), bool):
                         item[k] = b[k]

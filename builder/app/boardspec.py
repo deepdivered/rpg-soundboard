@@ -17,10 +17,6 @@ OPTIONS = [
      "Sounds fade in and out and crossfade. This is the default for every button; "
      "each effect or music button can switch it off or on for itself. "
      "Off = start and stop at once.", True),
-    ("hold_to_loop", "Hold to loop",
-     "Hold an effect button for the hold time and it loops (yellow). Tap to stop.", True),
-    ("hold_to_play", "Hold to play",
-     "Effects marked 'hold' play only while the button is held.", True),
     ("shuffle", "Shuffle variants and playlists",
      "Several sounds on one button play in random order. Off = in order. "
      "A button's own Order setting wins.", True),

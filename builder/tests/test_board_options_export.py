@@ -99,6 +99,16 @@ class ExporterTest(unittest.TestCase):
         self.assertIs(items[2]["fade"], True)
         self.assertNotIn("fade", items[3])
 
+    def test_mode_and_hold_loop_written(self):
+        buttons = {"1": {"type": "music", "sounds": [sound("a.mp3"), sound("b.mp3")], "mode": "playlist",
+                         "play": "playlist", "restart": False, "hold": False, "hold_loop": True},
+                   "2": {"type": "effect", "sounds": [sound("c.mp3")]}}
+        setup, files, _ = self.plan(buttons=buttons)
+        items = {i["button"]: i for i in setup["banks"][0]["buttons"]}
+        self.assertEqual((items[1]["mode"], items[1]["hold_loop"]), ("playlist", True))
+        self.assertNotIn("mode", items[2])
+        self.assertNotIn("hold_loop", items[2])
+
     def test_fade_in_and_out_only_when_set(self):
         buttons = {
             "1": {"type": "music", "sounds": [sound("a.mp3")], "fade_in": False, "fade_out": True},

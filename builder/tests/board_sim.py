@@ -136,9 +136,11 @@ class Mixer:
         for v in self.voice:
             if v.playing and v.ends is not None and CLOCK[0] >= v.ends:
                 v.playing = False
+                ENDS.append({"t": round(CLOCK[0], 2), "voice": self.voice.index(v)})
 
 
 MIXERS = []
+ENDS = []  # sounds that reached their end
 
 
 class AudioOut:
@@ -282,7 +284,7 @@ def main():
                     "hold": b.get("hold"), "loop": b.get("loop"), "fade": b.get("fade"),
                     "restart": b.get("restart"), "order": b.get("order"),
                     "play": b.get("play"), "fade_in": b.get("fade_in"),
-                    "fade_out": b.get("fade_out")}
+                    "fade_out": b.get("fade_out"), "hold_loop": b.get("hold_loop")}
             for flag in ("bad", "empty"):
                 if b.get(flag):
                     item[flag] = True
@@ -301,7 +303,7 @@ def main():
     trellis = scope.get("trellis")
     settings["brightness_now"] = trellis.pixels.brightness if trellis else None
     report = {"used_json": scope.get("SETUP") is not None, "settings": settings,
-              "banks": banks, "played": LOG, "stopped": STOPS, "printed": printed,
+              "banks": banks, "played": LOG, "stopped": STOPS, "ended": ENDS, "printed": printed,
               "said": said, "error": error}
     real_print(json.dumps(report, indent=1))
 

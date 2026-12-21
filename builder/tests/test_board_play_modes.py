@@ -547,5 +547,121 @@ class WelcomeTest(BoardCase):
         self.assertEqual([p["voice"] for p in r["played"]][:1], ["out"])
 
 
+
+
+class ModeTest(BoardCase):
+    """One "mode" per button: toggle, loop, hold, instant, playlist; hold_loop is an add-on."""
+
+    def still_playing(self, r, name):
+        a = self.starts(r, name)[0]
+        return not [x for x in r["stopped"] + r["ended"] if x["voice"] == a["voice"]]
+
+    def test_toggle_second_press_stops(self):
+        self.setup_json([effect(1, "a.mp3", mode="toggle", fade_out=False)])
+        r = self.run_board("0.1:1,0.5:1", seconds=2)
+        self.assertEqual(len(self.starts(r, "a.mp3")), 1)
+        self.assertTrue([x for x in r["stopped"] if x["t"] <= 0.55])
+
+    def test_effect_hold_loops_by_default(self):
+        self.setup_json([effect(1, "a.mp3", mode="toggle")])
+        r = self.run_board("0.1:1:hold", seconds=4)
+        self.assertTrue(self.still_playing(r, "a.mp3"))
+
+    def test_loop_mode_has_no_hold_loop(self):
+        self.setup_json([effect(1, "a.mp3", mode="loop", hold_loop=True)])
+        r = self.run_board("", seconds=0.2)
+        self.assertIs(r["banks"][0]["1"]["hold_loop"], False)
+
+    def test_instant_starts_over(self):
+        self.setup_json([music(1, "a.mp3", loop=False, mode="instant")])
+        r = self.run_board("0.1:1,0.5:1", seconds=2)
+        self.assertEqual(len(self.starts(r, "a.mp3")), 2)
+
+    def test_loop_mode(self):
+        self.setup_json([effect(1, "a.mp3", mode="loop")])
+        r = self.run_board("0.1:1", seconds=3)
+        self.assertTrue(self.starts(r, "a.mp3")[0]["loop"])
+
+    def test_hold_loop_on_music(self):
+        self.setup_json([music(1, "a.mp3", loop=False, mode="toggle", hold_loop=True)])
+        r = self.run_board("0.1:1:hold", seconds=4)
+        self.assertFalse(self.starts(r, "a.mp3")[0]["loop"])
+        self.assertTrue(self.still_playing(r, "a.mp3"))  # held: now repeats
+
+    def test_hold_loop_tap_plays_once(self):
+        self.setup_json([music(1, "a.mp3", loop=False, mode="instant", hold_loop=True)])
+        r = self.run_board("0.1:1", seconds=4)
+        self.assertFalse(self.still_playing(r, "a.mp3"))
+
+    def test_hold_mode(self):
+        self.setup_json([music(1, "a.mp3", mode="hold")])
+        r = self.run_board("0.1:1:hold", seconds=3)
+        self.assertTrue(r["banks"][0]["1"]["hold"])
+        self.assertTrue(self.starts(r, "a.mp3"))
+        self.assertFalse(self.still_playing(r, "a.mp3"))  # let go: stops
+
+    def playlist(self, **extra):
+        item = effect(1, "a.mp3", mode="playlist", order="sequence", **extra)
+        item["files"] = ["a.mp3", "b.mp3"]
+        self.setup_json([item])
+
+    def test_playlist_plays_through_once(self):
+        self.playlist()
+        r = self.run_board("0.1:1", seconds=5)
+        self.assertEqual(len(self.starts(r, "a.mp3")), 1)
+        self.assertEqual(len(self.starts(r, "b.mp3")), 1)
+
+    def test_held_playlist_repeats_the_list(self):
+        self.playlist(hold_loop=True)
+        r = self.run_board("0.1:1:hold", seconds=5.5)
+        self.assertGreaterEqual(len(self.starts(r, "a.mp3")), 2)
+        self.assertGreaterEqual(len(self.starts(r, "b.mp3")), 2)
+
+    def test_held_playlist_stops_on_tap(self):
+        self.playlist(hold_loop=True, fade_out=False)
+        r = self.run_board("0.1:1:hold,2.5:1", seconds=6)
+        self.assertEqual(len([p for p in r["played"] if p["t"] > 2.6]), 0)
+
+    def test_hold_loop_off_for_this_button(self):
+        self.setup_json([effect(1, "a.mp3", mode="instant", hold_loop=False)])
+        r = self.run_board("0.1:1:hold", seconds=4)
+        self.assertFalse(self.still_playing(r, "a.mp3"))
+
+    def test_old_music_playlist_still_endless(self):
+        item = music(1, "a.mp3", loop=False)
+        item["files"] = ["a.mp3", "b.mp3"]
+        self.setup_json([item])
+        r = self.run_board("0.1:1", seconds=6)
+        self.assertGreaterEqual(len(r["played"]), 4)
+
+    def test_mode_words(self):
+        self.sample("01 boom instant holdloop.mp3")
+        self.sample("02 bgm_x toggle.mp3")
+        self.sample("03 hit instant.mp3")
+        r = self.run_board("", seconds=0.2)
+        b = r["banks"][0]
+        self.assertEqual((b["1"]["hold_loop"], b["1"]["play"], b["1"]["restart"]), (True, "once", True))
+        self.assertIsNone(b["2"]["hold_loop"])
+        self.assertEqual((b["2"]["play"], b["2"]["restart"]), ("once", False))
+        self.assertEqual((b["3"]["play"], b["3"]["restart"]), ("once", True))
+
+class ButtonWinsTest(BoardCase):
+    def test_own_hold_loop_beats_switch_off(self):
+        self.setup_json([effect(1, "a.mp3", mode="toggle", hold_loop=True)], {"hold_to_loop": False})
+        r = self.run_board("0.1:1:hold", seconds=4)
+        a = self.starts(r, "a.mp3")[0]
+        self.assertFalse([x for x in r["stopped"] + r["ended"] if x["voice"] == a["voice"]])
+
+    def test_hold_mode_beats_switch_off(self):
+        self.setup_json([effect(1, "a.mp3", mode="hold")], {"hold_to_play": False})
+        r = self.run_board("", seconds=0.2)
+        self.assertTrue(r["banks"][0]["1"]["hold"])
+
+    def test_old_hold_follows_switch(self):
+        self.setup_json([effect(1, "a.mp3", hold=True)], {"hold_to_play": False})
+        r = self.run_board("", seconds=0.2)
+        self.assertFalse(r["banks"][0]["1"]["hold"])
+
+
 if __name__ == "__main__":
     unittest.main()

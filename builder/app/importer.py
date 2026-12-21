@@ -15,7 +15,7 @@ import boardspec
 AUDIO = (".mp3", ".wav")
 CONTROL_WORDS = ("stop", "scene", "volup", "voldown", "bank", "duck")
 KINDS = ("effect", "music", "scene", "stop", "volup", "voldown", "duck", "bank")
-SETTING_WORDS = {"bgm", "loop", "hold", "fade", "nofade", "fadein", "nofadein", "fadeout", "nofadeout", "once", "playlist", "restart",
+SETTING_WORDS = {"bgm", "loop", "hold", "fade", "nofade", "fadein", "nofadein", "fadeout", "nofadeout", "toggle", "instant", "holdloop", "noholdloop", "once", "playlist", "restart",
                  "norestart", "inorder", "random"}
 
 
@@ -172,6 +172,15 @@ def folder_buttons(have, folder, read, colors):
                 b.setdefault("play", "once")
             elif b["type"] == "effect" and "loop" in lower:
                 b.setdefault("play", "loop")
+            for word, mode in (("toggle", "toggle"), ("instant", "instant")):
+                if word in lower:
+                    b["mode"] = mode
+                    b["play"] = "once"
+                    b["restart"] = mode == "instant"
+            if "noholdloop" in lower:
+                b["hold_loop"] = False
+            elif "holdloop" in lower:
+                b["hold_loop"] = True
             if "inorder" in lower:
                 b["order"] = "sequence"
             elif "random" in lower:
@@ -204,7 +213,9 @@ def from_json(setup, have, colors):
                 b["volume"] = int(min(100, max(0, item["volume"])))
             if kind in ("music", "effect"):
                 b["sounds"] = [find(f, "", have) for f in item.get("files") or [] if isinstance(f, str)]
-                for k in ("hold", "fade", "fade_in", "fade_out", "restart"):
+                if item.get("mode") in ("toggle", "loop", "hold", "instant", "playlist"):
+                    b["mode"] = item["mode"]
+                for k in ("hold", "hold_loop", "fade", "fade_in", "fade_out", "restart"):
                     if isinstance(item.get(k), bool):
                         b[k] = item[k]
                 if item.get("play") in ("once", "loop", "playlist"):

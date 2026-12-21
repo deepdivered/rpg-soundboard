@@ -110,6 +110,14 @@ roar.mp3`) and every setting is in the json, so an exported zip needs its `sound
   oldest fades out quickly to make room) or `"classic"` (one music voice that crossfades, effects on top).
 - `fade` on an effect or music button: `true` / `false`. Written only when the button differs from the
   `fades` option; missing = follow `fades`. File-name fallback: the words `nofade` / `fade`.
+- `mode` on an effect or music button: `toggle` (click start / click stop), `loop`, `hold` (hold to play),
+  `instant` (every press starts over) or `playlist` (its sounds once through). It sets `play`, `restart` and
+  `hold` for the board; the app writes those too. File-name words: `toggle`, `instant` (and once / loop /
+  playlist / hold as before).
+- `hold_loop` (`true` / `false`): the hold-to-loop add-on, for toggle, instant and playlist. Held, the sound
+  keeps repeating (a playlist: the whole list goes round) until tapped. Missing: effects yes, music no.
+  File-name words: `holdloop` / `noholdloop`. A playlist with a `mode` plays through once unless held;
+  older music playlists with no `play` go on and on.
 - `fade_in` / `fade_out` on an effect or music button: `true` / `false`, each on its own (both, one or
   neither). They win over `fade`. Missing: music fades in, effects start at once; both fade out; all follow
   `fades`. File-name words: `fadein` / `nofadein`, `fadeout` / `nofadeout`.
