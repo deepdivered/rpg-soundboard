@@ -48,6 +48,7 @@ BRIGHTNESS = 0.1      # Light brightness. 0.05 = dim, 0.3 = bright (higher uses 
 EFFECT_COLOR = ORANGE # Effect buttons with no color word in the file name.
 MUSIC_COLOR = PURPLE  # Music buttons with no color word in the file name.
 STOP_COLOR = RED      # Stop-all button with no color word in the file name.
+SCENE_COLOR = GREEN   # Scene buttons with no color word in the file name.
 PLAYING_COLOR = WHITE # A button while its sound plays.
 LOOP_COLOR = YELLOW   # An effect button while it loops.
 BAD_FILE_COLOR = RED  # Blinks on buttons whose files can't be played.
@@ -91,6 +92,11 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #   vol40                         this button's volume (0 to 100)
 # Several files with the same number: a random one plays each press.
 # A file like "32 stop.txt" makes that button stop everything.
+# A file like "31 scene tavern.txt" makes that button a scene: it starts up
+# to 3 sounds at once. One line per sound: file name, volume, loop or once
+#   29 bgm_tavern loop.mp3, 60, loop
+#   crowd.mp3, 40, loop
+#   door.mp3, 90, once
 # If no file starts with a number, soundboard.txt is used instead.
 # ---------------------------------------------------------------------------
 def name_words(name):
@@ -114,12 +120,12 @@ def numbered_buttons():
         words = name_words(name[2:])
         lower = [w.lower() for w in words]
         is_mp3 = name.lower().endswith(".mp3")
-        if not is_mp3 and "stop" not in lower:
+        if not is_mp3 and "stop" not in lower and "scene" not in lower:
             continue
         button = found[number - 1]
         if button is None:
             if not is_mp3:
-                kind = "stop"
+                kind = "scene" if "scene" in lower else "stop"
             elif "bgm_" in name.lower():
                 kind = "music"
             else:
@@ -134,7 +140,9 @@ def numbered_buttons():
                     button["color"] = color
             if button["level"] is None and upper.startswith("VOL") and upper[3:].isdigit():
                 button["level"] = min(100, int(upper[3:])) / 100
-        if is_mp3 and button["kind"] != "stop":
+        if button["kind"] in ("music", "effect") and is_mp3:
+            button["files"].append(name)
+        elif button["kind"] == "scene" and "scene" in lower and not button["files"]:
             button["files"].append(name)
     if not any(found):
         return None
@@ -173,7 +181,8 @@ for b in BUTTONS:
     if b is None:
         continue
     if b["color"] is None:
-        b["color"] = {"music": MUSIC_COLOR, "stop": STOP_COLOR}.get(b["kind"], EFFECT_COLOR)
+        b["color"] = {"music": MUSIC_COLOR, "stop": STOP_COLOR,
+                      "scene": SCENE_COLOR}.get(b["kind"], EFFECT_COLOR)
     if b["level"] is None:
         b["level"] = MUSIC_LEVEL if b["kind"] == "music" else EFFECT_LEVEL
 
@@ -237,6 +246,52 @@ gc.collect()
 # ---------------------------------------------------------------------------
 # Check every file: light good buttons, note missing or wrong-format files
 # ---------------------------------------------------------------------------
+def check_file(name):
+    """Return "ok", "missing" or "bad" for an MP3 in the samples folder."""
+    path = SAMPLE_FOLDER + name
+    try:
+        decoder = load(1, path)
+    except OSError:
+        print("Not found:", path)
+        return "missing"
+    except (ValueError, RuntimeError) as error:
+        print("Can't read:", path, error)
+        return "bad"
+    if right_format(decoder):
+        return "ok"
+    print("Wrong format: %s is %d Hz, %d channel(s). Needs %d Hz, %s."
+          % (path, decoder.sample_rate, decoder.channel_count, SAMPLE_RATE,
+             "mono or stereo" if MONO_OK else "stereo"))
+    return "bad"
+
+
+def read_scene(name):
+    """Scene file lines: "file name, volume 0-100, loop or once"."""
+    sounds = []
+    problem = False
+    try:
+        with open(SAMPLE_FOLDER + name, "r") as scene_file:
+            for line in scene_file:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = [part.strip() for part in line.split(",")]
+                volume = parts[1] if len(parts) > 1 else "100"
+                level = min(100, int(volume)) / 100 if volume.isdigit() else 1.0
+                loop = len(parts) > 2 and parts[2].lower() in ("loop", "yes", "y", "on", "1")
+                result = check_file(parts[0])
+                if result == "ok":
+                    sounds.append((parts[0], level, loop))
+                else:
+                    problem = True
+    except OSError:
+        problem = True
+    voices = 1 + EFFECT_VOICES
+    if len(sounds) > voices:
+        print("Scene %s has %d sounds, only the first %d play" % (name, len(sounds), voices))
+    return sounds[:voices], problem
+
+
 bad = []
 for i, b in enumerate(BUTTONS):
     if b is None:
@@ -246,25 +301,17 @@ for i, b in enumerate(BUTTONS):
         continue
     good = []
     had_problem = False
-    for name in b["files"]:
-        path = SAMPLE_FOLDER + name
-        try:
-            decoder = load(1, path)
-        except OSError:
-            print("Not found:", path)
-            continue
-        except (ValueError, RuntimeError) as error:
-            print("Can't read:", path, error)
-            had_problem = True
-            continue
-        if right_format(decoder):
-            good.append(name)
-        else:
-            print("Wrong format: %s is %d Hz, %d channel(s). Needs %d Hz, %s."
-                  % (path, decoder.sample_rate, decoder.channel_count, SAMPLE_RATE,
-                     "mono or stereo" if MONO_OK else "stereo"))
-            had_problem = True
-    b["files"] = good
+    if b["kind"] == "scene":
+        b["sounds"], had_problem = read_scene(b["files"][0])
+        good = b["sounds"]
+    else:
+        for name in b["files"]:
+            result = check_file(name)
+            if result == "ok":
+                good.append(name)
+            elif result == "bad":
+                had_problem = True
+        b["files"] = good
     if good:
         trellis.pixels[key_of(i)] = b["color"]
     elif had_problem:
@@ -289,25 +336,33 @@ if bad:
     blink_bad(bad)
 
 # ---------------------------------------------------------------------------
-# Mixer: voice 0 = background music, the rest = sound effects
+# Mixer: voice 0 = background music, the rest = sound effects.
+# A scene uses all voices at once.
 # ---------------------------------------------------------------------------
-mixer = audiomixer.Mixer(voice_count=1 + EFFECT_VOICES,
+VOICES = 1 + EFFECT_VOICES
+mixer = audiomixer.Mixer(voice_count=VOICES,
                          sample_rate=SAMPLE_RATE,
                          channel_count=CHANNELS,
                          bits_per_sample=16,
                          samples_signed=True,
                          buffer_size=2048)
 audio.play(mixer)
-mixer.voice[MUSIC_VOICE].level = 0
 
-playing = {}       # voice -> button playing on it
-looping = set()    # effect voices that loop (held buttons)
-started = []       # effect voices, oldest first
-last_file = {}     # button -> file played last time (so variants don't repeat)
-holds = {}         # key -> (voice, button, press time) waiting to see if it's held
-music_level = 0.0
-music_out = False  # music is fading out
-music_next = None  # music button to start after the fade-out
+playing = {}           # voice -> button playing on it
+looping = set()        # effect voices that loop (held buttons or scene loops)
+started = []           # effect voices, oldest first
+fading = set()         # voices fading out, stopped when silent
+level_now = [0.0] * VOICES   # each voice's current volume
+level_want = [0.0] * VOICES  # each voice's normal volume
+last_file = {}         # button -> file played last time (so variants don't repeat)
+holds = {}             # key -> (voice, button, press time) waiting to see if it's held
+pending = None         # ("music" or "scene", button) to start once voices are free
+for v in range(VOICES):
+    mixer.voice[v].level = 0
+
+
+def kind_on(voice):
+    return BUTTONS[playing[voice]]["kind"] if voice in playing else None
 
 
 def light(index):
@@ -315,7 +370,7 @@ def light(index):
     if index is None or BUTTONS[index] is None:
         return
     voices = [v for v in playing if playing[v] == index]
-    if any(v in looping for v in voices):
+    if BUTTONS[index]["kind"] == "effect" and any(v in looping for v in voices):
         color = LOOP_COLOR
     elif voices:
         color = PLAYING_COLOR
@@ -332,12 +387,15 @@ def pick_file(index):
     return name
 
 
-def start(voice, index, loop=None):
-    """Play a button's sound on a voice. Returns True if it started."""
-    name = pick_file(index)
+def start(voice, index, loop=None, name=None, level=None, fade_in=False):
+    """Play a sound on a voice. Returns True if it started."""
+    if name is None:
+        name = pick_file(index)
     if loop is None:
         stem = name.rsplit(".", 1)[0].lower()
         loop = stem.endswith("loop") or "loop" in [w.lower() for w in name_words(name)]
+    if level is None:
+        level = BUTTONS[index]["level"]
     try:
         decoder = load(voice, SAMPLE_FOLDER + name)
         mixer.play(decoder, voice=voice, loop=loop)
@@ -345,20 +403,24 @@ def start(voice, index, loop=None):
         return False  # file was removed
     except (ValueError, RuntimeError) as error:
         print("Can't play:", name, error)
-        BUTTONS[index]["files"].remove(name)
-        if not BUTTONS[index]["files"]:
-            bad.append(index)
+        if name in BUTTONS[index]["files"]:
+            BUTTONS[index]["files"].remove(name)
+            if not BUTTONS[index]["files"]:
+                bad.append(index)
         blink_bad([index], times=1)
         light(index)
         return False
     playing[voice] = index
+    fading.discard(voice)
+    level_want[voice] = level
+    level_now[voice] = 0.0 if fade_in else level
+    mixer.voice[voice].level = level_now[voice]
     if voice != MUSIC_VOICE:
-        mixer.voice[voice].level = BUTTONS[index]["level"]
         if voice in started:
             started.remove(voice)
         started.append(voice)
-        if loop:
-            looping.add(voice)
+    if loop:
+        looping.add(voice)
     light(index)
     return True
 
@@ -367,28 +429,53 @@ def stop(voice):
     mixer.stop_voice(voice)
     index = playing.pop(voice, None)
     looping.discard(voice)
+    fading.discard(voice)
     if voice in started:
         started.remove(voice)
     light(index)
 
 
-def start_music(index):
-    global music_level
-    music_level = 0.0
-    mixer.voice[MUSIC_VOICE].level = 0
-    start(MUSIC_VOICE, index)
+def fade_out(voices):
+    for v in voices:
+        if v in playing:
+            fading.add(v)
 
 
 def press_music(index):
-    global music_out, music_next
-    if MUSIC_VOICE not in playing:
-        start_music(index)
-    elif music_out:
-        # already fading out: this press decides what comes next
-        music_next = None if music_next == index else index
+    global pending
+    if pending == ("music", index):
+        pending = None  # pressed again while waiting: cancel it
+    elif playing.get(MUSIC_VOICE) == index and MUSIC_VOICE not in fading:
+        fade_out([MUSIC_VOICE])  # same music again: fade it out
     else:
-        music_out = True
-        music_next = None if playing[MUSIC_VOICE] == index else index
+        fade_out([MUSIC_VOICE])  # fade out what's there, then start this
+        pending = ("music", index)
+
+
+def press_scene(index):
+    global pending
+    if pending == ("scene", index):
+        pending = None
+    elif index in playing.values():
+        fade_out([v for v in playing if playing[v] == index])  # scene off
+    else:
+        fade_out(list(playing))  # crossfade: everything out, then the scene in
+        pending = ("scene", index)
+
+
+def start_pending():
+    """Start waiting music or scene once its voices are free."""
+    global pending
+    if pending is None:
+        return
+    what, index = pending
+    if what == "music" and MUSIC_VOICE not in playing:
+        pending = None
+        start(MUSIC_VOICE, index, fade_in=True)
+    elif what == "scene" and not playing:
+        pending = None
+        for voice, (name, level, loop) in enumerate(BUTTONS[index]["sounds"]):
+            start(voice, index, loop=loop, name=name, level=level, fade_in=True)
 
 
 def press_effect(key, index):
@@ -410,13 +497,9 @@ def press_effect(key, index):
 
 
 def stop_all():
-    global music_out, music_next
-    for v in EFFECT_VOICE_LIST:
-        if v in playing:
-            stop(v)
-    if MUSIC_VOICE in playing:
-        music_out = True
-    music_next = None
+    global pending
+    pending = None
+    fade_out(list(playing))
 
 
 current_press = set(trellis.pressed_keys)  # ignore a button held from the intro
@@ -433,6 +516,8 @@ while True:
             blink_bad([index], times=1)
         elif b["kind"] == "stop":
             stop_all()
+        elif b["kind"] == "scene":
+            press_scene(index)
         elif b["kind"] == "music":
             press_music(index)
         else:
@@ -461,32 +546,26 @@ while True:
     for v in list(playing):
         if not mixer.voice[v].playing:
             stop(v)
-    if MUSIC_VOICE not in playing:
-        music_out = False
-        if music_next is not None:
-            index, music_next = music_next, None
-            start_music(index)
 
-    # Music fades: in at start, out on stop or switch, dips under effects
-    if MUSIC_VOICE in playing:
-        if music_out:
+    # Fades and the music dip
+    dip = any(v in playing and v not in looping and v not in fading
+              and kind_on(v) == "effect" for v in EFFECT_VOICE_LIST)
+    for v in list(playing):
+        if v in fading:
             target = 0.0
         else:
-            target = BUTTONS[playing[MUSIC_VOICE]]["level"]
-            if any(v in playing and v not in looping for v in EFFECT_VOICE_LIST):
+            target = level_want[v]
+            if v == MUSIC_VOICE and dip:
                 target *= DUCK_SHARE
-        if music_level != target:
-            if music_level < target:
-                music_level = min(target, music_level + FADE_STEP)
+        if level_now[v] != target:
+            if level_now[v] < target:
+                level_now[v] = min(target, level_now[v] + FADE_STEP)
             else:
-                music_level = max(target, music_level - FADE_STEP)
-            mixer.voice[MUSIC_VOICE].level = music_level
-        if music_out and music_level == 0:
-            stop(MUSIC_VOICE)
-            music_out = False
-            if music_next is not None:
-                index, music_next = music_next, None
-                start_music(index)
+                level_now[v] = max(target, level_now[v] - FADE_STEP)
+            mixer.voice[v].level = level_now[v]
+        if v in fading and level_now[v] == 0:
+            stop(v)
+    start_pending()
 
     time.sleep(0.01)  # small delay helps with button bounce
     current_press = pressed

@@ -143,8 +143,23 @@ Name each MP3 in **/samples** with its button number first, **01** to **32**. Bu
 - **Button color:** put a color name in the name, like **05 RED dragon roar.mp3**. Without one, effects are orange and music is purple. Colors are listed in **color_names.py**.
 - **Music:** put **bgm_** in the name, like **29 bgm_tavern loop.mp3**. Add the word **loop** to repeat it. Music fades in, fades out when stopped, and crossfades when you switch.
 - **Random variety:** give several files the same number, like **05 roar 1.mp3**, **05 roar 2.mp3**, **05 roar 3.mp3**. Each press plays a different one.
-- **Scenes and volume:** add **vol** and a number from 0 to 100, like **29 bgm_storm loop vol80.mp3**. That button always plays at that volume, so you can have a quiet tavern and a loud storm.
+- **Button volume:** add **vol** and a number from 0 to 100, like **29 bgm_storm loop vol80.mp3**. That button always plays at that volume.
+- **Scenes:** one button that starts up to 3 sounds at once, each with its own volume and loop setting. See below.
 - **Stop-all button:** make an empty text file named with a number and the word stop, like **32 stop.txt**. Pressing it fades out the music and stops every effect.
+
+#### Scenes
+
+Make a text file in **/samples** named with a button number and the word scene, like **31 scene tavern.txt**. Put one line per sound, up to 3 lines:
+
+```
+29 bgm_tavern loop.mp3, 60, loop
+crowd chatter.mp3, 40, loop
+door creak.mp3, 90, once
+```
+
+Each line is: the MP3's file name in **/samples**, its volume from 0 to 100, then **loop** or **once**. The files don't need a button number, so sounds used only in scenes can have plain names.
+
+Pressing a scene button fades out whatever is playing and fades the scene's sounds in. Press it again, or the stop-all button, to fade the scene out. You can still play effects over a scene. Scene buttons are green unless the name has a color word.
 
 The board restarts by itself when you copy files to it, so new sounds work right away. Once any file starts with a number, **soundboard.txt** is ignored. If no file does, the board uses **soundboard.txt** as below.
 
