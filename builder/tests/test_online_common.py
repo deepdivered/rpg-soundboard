@@ -3,6 +3,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
@@ -116,6 +117,17 @@ class _H(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "http://127.0.0.1:%d/evil" % self.server.server_port)
             self.end_headers()
+        elif self.path == "/trickle":
+            self.send_response(200)
+            self.send_header("Content-Length", "100000")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.2)
+            except OSError:
+                pass
         elif self.path == "/short":
             self.send_response(200)
             self.send_header("Content-Length", "1000")
@@ -165,6 +177,12 @@ class HttpGetTests(unittest.TestCase):
         with self.assertRaises(common.SourceError):
             common.http_get(self.base + "/ok", max_bytes=1000)
         self.assertEqual(len(common.http_get(self.base + "/ok", max_bytes=5000)), 5000)
+
+    def test_slow_trickle_hits_deadline(self):
+        t0 = time.monotonic()
+        with self.assertRaises(common.SourceError):
+            common.http_get(self.base + "/trickle", timeout=1)
+        self.assertLess(time.monotonic() - t0, 2.5)
 
     def test_short_body(self):
         with self.assertRaises(common.SourceError):

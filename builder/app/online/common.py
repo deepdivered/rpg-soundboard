@@ -152,7 +152,7 @@ def http_get(url, timeout=15, headers=None, *, allowed_only=False, max_bytes=Non
             while True:
                 if time.monotonic() > deadline:
                     raise SourceError("the site was too slow")
-                chunk = resp.read(65536)
+                chunk = resp.read1(4096)  # returns as soon as any data arrives
                 if not chunk:
                     break
                 total += len(chunk)
