@@ -61,8 +61,8 @@ hal9000 to work; offline it only shows the page.
 ## soundboard.json
 
 `code.py` reads it from the CIRCUITPY root. If it's missing or broken the board falls back to the
-file-name rules, then `soundboard.txt`. Exported file names also follow the file-name rules, so a zip
-still mostly works without the json.
+file-name rules, then `soundboard.txt`. Exported sound files keep their own names (`samples/dragon
+roar.mp3`) and every setting is in the json, so an exported zip needs its `soundboard.json`.
 
 ```json
 {
