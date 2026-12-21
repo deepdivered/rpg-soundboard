@@ -103,14 +103,23 @@ and paste it into the root directory of the NeoTrellis. Just be aware that this 
 
 ## 2. Prepare the Audio files
 
-You can use up to 32 sounds plus 1 welcome sound, all as **MP3**. Every MP3 in **/samples** must be **22,050 Hz**.
+You can use up to 32 buttons plus 1 welcome sound, all as **MP3**. Every MP3 in **/samples** must be **22,050 Hz**.
 
-- **CircuitPython 10 or newer:** mono MP3s play on both speakers, and mono files are half the size. Mono or stereo both work.
-- **Older CircuitPython:** use stereo MP3s.
+- **CircuitPython 10 or newer:** mono MP3s play on both speakers, and mono files are half the size.
+- **Older CircuitPython:** use stereo MP3s. Your version is in **boot_out.txt** on the CIRCUITPY drive.
 
 A file in the wrong format won't crash the board. Its button blinks red at startup and the serial console says which file is wrong.
 
-### Converting with Audacity (Windows, Mac or Linux)
+### Easy converter (Windows): drag and drop
+
+1. Install ffmpeg once: open **Command Prompt** and run `winget install Gyan.FFmpeg`, then close the window.
+2. Download **converter/make-board-ready.bat** from this repo.
+3. Drag your MP3s (or WAVs, or other audio) onto **make-board-ready.bat**.
+4. The converted copies land in a **board-ready** folder next to your files, with the same names. Copy them into **/samples** on the board.
+
+For older CircuitPython, open the .bat in Notepad and change `CHANNELS=1` to `CHANNELS=2`.
+
+### Or convert with Audacity
 
 Set up once:
 1. Open any MP3 in Audacity and choose **File > Export Audio**.
@@ -118,12 +127,7 @@ Set up once:
 3. Go to **Tools > Macro Manager** and press **New**. Name it **Soundboard**.
 4. Press **Insert**, pick **Export as MP3**, then press **OK** and **Save**.
 
-Each time you add sounds:
-1. Choose **Tools > Apply Macro > Soundboard** and pick **Files...**.
-2. Select your MP3s. The converted copies go into a **macro-output** folder next to them.
-3. Copy those into **/samples** on the board.
-
-For stereo files (older CircuitPython), set **Channels** to **Stereo** in step 2 instead.
+Each time: choose **Tools > Apply Macro > Soundboard**, pick **Files...**, and select your MP3s. The copies go into a **macro-output** folder next to them.
 
 ## 3. Programming the Audio Samples
 
@@ -135,11 +139,14 @@ If you want an intro with a swirling light effect, put **welcome.mp3** in the ro
 
 Name each MP3 in **/samples** with its button number first, **01** to **32**. Button 01 is top left, then left to right, top row first (row 2 starts at 09).
 
-- To change a sound: delete the old file for that button and copy in the new one with the same number, like **05 dragon roar.mp3**.
-- To pick the button color: put a color name after the number, like **05 RED dragon roar.mp3**. Without one, effects are orange and music is purple. Colors are listed in **color_names.py**.
-- Music: put **bgm_** in the name, like **29 bgm_tavern-loop.mp3**. End it with **loop** to repeat it.
+- **Change a sound:** delete the old file for that button and copy in the new one with the same number, like **05 dragon roar.mp3**.
+- **Button color:** put a color name in the name, like **05 RED dragon roar.mp3**. Without one, effects are orange and music is purple. Colors are listed in **color_names.py**.
+- **Music:** put **bgm_** in the name, like **29 bgm_tavern loop.mp3**. Add the word **loop** to repeat it. Music fades in, fades out when stopped, and crossfades when you switch.
+- **Random variety:** give several files the same number, like **05 roar 1.mp3**, **05 roar 2.mp3**, **05 roar 3.mp3**. Each press plays a different one.
+- **Scenes and volume:** add **vol** and a number from 0 to 100, like **29 bgm_storm loop vol80.mp3**. That button always plays at that volume, so you can have a quiet tavern and a loud storm.
+- **Stop-all button:** make an empty text file named with a number and the word stop, like **32 stop.txt**. Pressing it fades out the music and stops every effect.
 
-The board restarts by itself when you copy files to it, so the new sound works right away. Once any file starts with a number, **soundboard.txt** is ignored. If no file does, the board uses **soundboard.txt** as below.
+The board restarts by itself when you copy files to it, so new sounds work right away. Once any file starts with a number, **soundboard.txt** is ignored. If no file does, the board uses **soundboard.txt** as below.
 
 ### Samples
 
@@ -224,15 +231,21 @@ BLACK = 0x000000
 
 ## 4. Soundboard code
 
-**code.py** is the brains of the soundboard. The settings at the top can be changed:
+**code.py** is the brains of the soundboard. You can change the settings at the top:
 
-- **MUSIC_LEVEL**: background music volume.
-- **DUCK_LEVEL**: music volume while an effect plays. The music dips and fades back after.
+- **MUSIC_LEVEL**: normal music volume, 0.5 now. Set it to 1.0 for full volume.
+- **DUCK_SHARE**: how far the music dips while an effect plays (0.4 means it drops to 40%, then fades back).
 - **EFFECT_VOICES**: how many effects can play at once (2). Set it to 1 if playback stutters.
+- **HOLD_TIME**: how long to hold an effect button to loop it (0.6 seconds).
 
 ## 5. Ready to use
 
-Your soundboard is now ready to use. Files starting with "bgm_" play as background music: pressing a new one replaces the music, and pressing the playing one again stops it. All other files are effects: two can play at once over the music, and a third press replaces the oldest one. A button turns white while its sound plays.
+Your soundboard is now ready to use.
+
+- **Music buttons:** press to start, press again to fade it out. Pressing a different music button fades one into the next.
+- **Effect buttons:** tap to play. Two can play at once over the music, and a third replaces the oldest. The music dips while an effect plays.
+- **Loop an effect:** hold its button for a moment. It turns yellow and repeats. Tap it again to stop. Looping effects don't dip the music.
+- A button turns white while its sound plays.
 
 ## 6. 3D Printing and Assembling the portable solution
 
