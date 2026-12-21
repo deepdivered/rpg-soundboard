@@ -259,7 +259,6 @@ function renderEditor() {
   let b = btn(n);
   const set = (fn) => { b = btn(n) || (bank().buttons[String(n)] = { type: "effect" }); fn(b); markDirty(); renderGrid(); renderEditor(); $("#boardMeter").innerHTML = meterHTML(estBytes(), "Estimated size"); Sim.preload(); };
   ed.append(h("div", { class: "row" }, h("h3", {}, `Button ${n}` + (build.banks.length > 1 ? ` · bank ${curBank + 1}` : "")),
-    h("button", { class: "primary", onclick: closeEditor }, "💾 Save"),
     h("button", { onclick: () => { delete bank().buttons[String(n)]; markDirty(); renderBoard(); } }, "Clear"),
     build.banks.length > 1 ? h("button", { onclick: () => {
       if (!b) return;
