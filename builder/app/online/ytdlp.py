@@ -1,0 +1,293 @@
+"""YouTube and SoundCloud through yt-dlp. yt-dlp only ever gets a URL built from a checked result id."""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+
+from .common import SourceError, make_result
+
+SITES = {
+    "youtube": {"name": "YouTube", "prefix": "ytsearch"},
+    "soundcloud": {"name": "SoundCloud", "prefix": "scsearch"},
+}
+PAGE_SIZE = 20
+MAX_PAGE = 10
+MAX_SECONDS = 3 * 3600
+MAX_MB = 300
+SEARCH_TIMEOUT = 60
+INFO_TIMEOUT = 60
+DOWNLOAD_TIMEOUT = 1800
+UPDATE_TIMEOUT = 300
+SAMPLE_SECONDS = 120
+
+_YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+_SC_PART = re.compile(r"[A-Za-z0-9_-]+")
+_PERCENT = re.compile(r"(\d+(?:\.\d+)?)%")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _site(site):
+    if not isinstance(site, str) or site not in SITES:
+        raise SourceError("unknown site")
+    return SITES[site]
+
+
+def _page(page):
+    try:
+        return min(max(int(page), 1), MAX_PAGE)
+    except (ValueError, TypeError, OverflowError):
+        return 1
+
+
+def binary(data_dir):
+    """Command prefix for yt-dlp: a newer copy under <data>/tools/yt-dlp if there is one, else the image's."""
+    tools = os.path.join(data_dir, "tools", "yt-dlp")
+    if os.path.isdir(os.path.join(tools, "yt_dlp")):
+        return ["env", "PYTHONPATH=" + tools, sys.executable, "-m", "yt_dlp"]
+    return ["yt-dlp"]
+
+
+def page_url(site, ident):
+    """Web address for a result id. Raises SourceError('bad id') unless the id is exactly the expected shape."""
+    _site(site)
+    if not isinstance(ident, str):
+        raise SourceError("bad id")
+    if site == "youtube":
+        if not _YT_ID.fullmatch(ident):
+            raise SourceError("bad id")
+        return "https://www.youtube.com/watch?v=" + ident
+    parts = ident.split("/")
+    if len(parts) != 2 or not all(_SC_PART.fullmatch(p) for p in parts):
+        raise SourceError("bad id")
+    return "https://soundcloud.com/%s/%s" % (parts[0], parts[1])
+
+
+def license_badge(text):
+    """(short name, free?) from the license text yt-dlp reports. Any Creative Commons counts as free."""
+    t = (text or "").strip().lower()
+    if not t:
+        return "unknown", False
+    if t.startswith("cc-") or t.startswith("cc "):
+        return "CC " + t[3:].upper(), True
+    if "creative commons" in t:
+        m = re.search(r"attribution(?:[- ]noncommercial)?(?:[- ]share ?alike|[- ]no ?derivs?)?", t)
+        word = m.group(0) if m else "attribution"
+        name = "BY"
+        if "noncommercial" in word:
+            name += "-NC"
+        if "sharealike" in word.replace(" ", ""):
+            name += "-SA"
+        if "noderiv" in word.replace(" ", ""):
+            name += "-ND"
+        return "CC " + name, True
+    return "unknown", False
+
+
+def _fail_text(proc_stderr):
+    lines = [l.strip() for l in (proc_stderr or "").splitlines() if l.strip()]
+    errs = [l for l in lines if l.startswith("ERROR")]
+    last = (errs or lines or [""])[-1]
+    last = _CTRL.sub(" ", last)[:150]
+    return " (%s)" % last if last else ""
+
+
+def _run(args, timeout, what):
+    """Run a command without a shell. Every failure becomes a SourceError in plain words."""
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+    except FileNotFoundError:
+        raise SourceError("the %s tool is not installed" % what)
+    except subprocess.TimeoutExpired:
+        raise SourceError("%s took too long" % what)
+    except OSError as e:
+        raise SourceError("could not run the %s tool (%s)" % (what, e))
+    if p.returncode != 0:
+        raise SourceError("%s could not do that%s" % (what, _fail_text(p.stderr)))
+    return p.stdout
+
+
+def _json(text, what):
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        raise SourceError("%s gave an answer we could not read" % what)
+    if not isinstance(data, dict):
+        raise SourceError("%s gave an answer we could not read" % what)
+    return data
+
+
+def _number(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _text(v):
+    return _CTRL.sub(" ", v).strip() or None if isinstance(v, str) else None
+
+
+def _sc_id(entry):
+    """'<user>/<track>' from a SoundCloud entry's page address, or None."""
+    for key in ("webpage_url", "url"):
+        u = entry.get(key)
+        if isinstance(u, str):
+            m = re.fullmatch(r"https://soundcloud\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)", u)
+            if m:
+                return m.group(1) + "/" + m.group(2)
+    return None
+
+
+def _map(site, entry):
+    if not isinstance(entry, dict):
+        return None
+    if site == "youtube":
+        ident = entry.get("id")
+        if not isinstance(ident, str) or not _YT_ID.fullmatch(ident):
+            return None
+        creator = _text(entry.get("channel")) or _text(entry.get("uploader"))
+        kind = "youtube"
+    else:
+        ident = _sc_id(entry)
+        if not ident:
+            return None
+        creator = _text(entry.get("uploader")) or ident.split("/")[0]
+        kind = "server"
+    lic, free = license_badge(entry.get("license") if isinstance(entry.get("license"), str) else None)
+    return make_result(
+        source=SITES[site]["name"], id=ident, title=_text(entry.get("title")) or "Untitled",
+        creator=creator, duration=_number(entry.get("duration")), license=lic, license_url=None,
+        page_url=page_url(site, ident), sample_url=None, sample_kind=kind, ext="mp3", free=free,
+    )
+
+
+def search(data_dir, site, q, page):
+    """Up to 20 results for page `page`. yt-dlp can only search 'first N', so ask for 20*page and keep the last 20."""
+    prefix = _site(site)["prefix"]
+    page = _page(page)
+    q = re.sub(r"\s+", " ", _CTRL.sub(" ", q or "")).strip()
+    if not q:
+        return []
+    count = PAGE_SIZE * page
+    args = binary(data_dir) + ["--flat-playlist", "-J", "--no-warnings", "--", "%s%d:%s" % (prefix, count, q)]
+    data = _json(_run(args, SEARCH_TIMEOUT, SITES[site]["name"]), SITES[site]["name"])
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        raise SourceError("%s gave an answer we could not read" % SITES[site]["name"])
+    out = []
+    for e in entries[(page - 1) * PAGE_SIZE:count]:
+        r = _map(site, e)
+        if r:
+            out.append(r)
+    return out
+
+
+def info(data_dir, site, ident):
+    """What we need before saving: license, duration (seconds) and whether the video may be embedded."""
+    url = page_url(site, ident)
+    name = SITES[site]["name"]
+    args = binary(data_dir) + ["-J", "--no-playlist", "--no-warnings", "--skip-download", "--", url]
+    data = _json(_run(args, INFO_TIMEOUT, name), name)
+    lic, free = license_badge(data.get("license") if isinstance(data.get("license"), str) else None)
+    return {
+        "license": lic,
+        "free": free,
+        "duration": _number(data.get("duration")),
+        "embeddable": data.get("playable_in_embed") is not False,
+    }
+
+
+def sample_stream(data_dir, site, ident):
+    """Start yt-dlp piped into ffmpeg; returns the ffmpeg Popen whose stdout is a short MP3 sample.
+
+    The caller reads .stdout and calls kill() when done. The yt-dlp process is on .source.
+    """
+    url = page_url(site, ident)
+    try:
+        src = subprocess.Popen(
+            binary(data_dir) + ["-q", "--no-warnings", "--no-playlist", "-f", "bestaudio", "-o", "-", "--", url],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        ff = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn", "-t", str(SAMPLE_SECONDS),
+             "-f", "mp3", "-b:a", "128k", "pipe:1"],
+            stdin=src.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise SourceError("could not start the sample (%s)" % e)
+    if src.stdout is not None:
+        src.stdout.close()  # ffmpeg owns the pipe now; yt-dlp gets SIGPIPE when ffmpeg stops
+    ff.source = src
+    return ff
+
+
+def _remove_leftovers(dest, keep_dest=False):
+    folder, name = os.path.split(dest)
+    stem = os.path.splitext(name)[0]
+    try:
+        names = os.listdir(folder or ".")
+    except OSError:
+        return
+    for n in names:
+        if n.startswith(stem + ".") and not (keep_dest and n == name):
+            try:
+                os.remove(os.path.join(folder, n))
+            except OSError:
+                pass
+
+
+def download(data_dir, site, ident, dest_mp3, progress):
+    """Save the audio as an MP3 at dest_mp3 (a scratch path: files named like it are cleaned up on failure).
+
+    progress(percent) is called as yt-dlp reports it. Refuses sounds over 3 hours or of unknown length.
+    """
+    name = _site(site)["name"]
+    meta = info(data_dir, site, ident)
+    dur = meta.get("duration")
+    if dur is None:
+        raise SourceError("%s did not say how long that sound is, so we can not save it" % name)
+    if dur > MAX_SECONDS:
+        raise SourceError("That sound is longer than 3 hours, so it was not saved")
+    url = page_url(site, ident)
+    stem = dest_mp3[:-4] if dest_mp3.lower().endswith(".mp3") else dest_mp3
+    args = binary(data_dir) + [
+        "--no-playlist", "--no-warnings", "--newline", "--max-filesize", "%dM" % MAX_MB,
+        "-f", "bestaudio", "-x", "--audio-format", "mp3", "--audio-quality", "192K",
+        "-o", stem.replace("%", "%%") + ".%(ext)s", "--", url,
+    ]
+    try:
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except FileNotFoundError:
+        raise SourceError("the %s tool is not installed" % name)
+    except OSError as e:
+        raise SourceError("could not run the %s tool (%s)" % (name, e))
+    timer = threading.Timer(DOWNLOAD_TIMEOUT, proc.kill)
+    timer.daemon = True
+    timer.start()
+    last = ""
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith("ERROR"):
+                last = line
+            m = _PERCENT.search(line) if "ERROR" not in line else None
+            if m:
+                try:
+                    progress(float(m.group(1)))
+                except Exception:
+                    pass
+        code = proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        code = -1
+    finally:
+        timer.cancel()
+    if code != 0 or not os.path.isfile(dest_mp3):
+        _remove_leftovers(dest_mp3)
+        raise SourceError("%s could not save that sound%s" % (name, _fail_text(last)))
+    _remove_leftovers(dest_mp3, keep_dest=True)
+
+
+def update(data_dir):
+    """Install the newest yt-dlp into <data>/tools/yt-dlp and return its version."""
+    target = os.path.join(data_dir, "tools", "yt-dlp")
+    _run([sys.executable, "-m", "pip", "install", "--target", target, "-U", "yt-dlp"], UPDATE_TIMEOUT, "yt-dlp update")
+    out = _run(binary(data_dir) + ["--version"], INFO_TIMEOUT, "yt-dlp")
+    return out.strip()
