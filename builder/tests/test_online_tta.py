@@ -78,6 +78,10 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self._search("inner dragon"), [])
         self.assertEqual(len(self._search("")), 5)
 
+    def test_search_bad_page_is_page_one(self):
+        self.assertEqual(len(self._search("", "abc")), 5)
+        self.assertEqual(len(self._search("", None)), 5)
+
     def test_search_pages_of_20(self):
         many = [{"num": n, "title": "Cave %d" % n, "tags": [], "mp3": "https://sounds.tabletopaudio.com/%d.mp3" % n}
                 for n in range(1, 46)]
@@ -136,6 +140,34 @@ class CatalogTests(unittest.TestCase):
         with mock.patch.object(common, "http_get", return_value=b"<html>changed</html>"):
             with self.assertRaises(common.SourceError):
                 tta.catalog(self.tmp, 1000.0)
+        with mock.patch.object(common, "http_get", self._fake([])):
+            good = tta.catalog(self.tmp, 5000.0)
+        with mock.patch.object(common, "http_get", return_value=b"<html>changed</html>"):
+            self.assertEqual(tta.catalog(self.tmp, 5000.0 + 2 * 86400), good)
+
+    def test_failed_refresh_backs_off_with_stale_cache(self):
+        with mock.patch.object(common, "http_get", self._fake([])):
+            good = tta.catalog(self.tmp, 1000.0)
+        t0 = 1000.0 + 2 * 86400
+        failing = mock.Mock(side_effect=common.SourceError("down"))
+        with mock.patch.object(common, "http_get", failing):
+            self.assertEqual(tta.catalog(self.tmp, t0), good)
+            self.assertEqual(failing.call_count, 1)
+            self.assertEqual(tta.catalog(self.tmp, t0 + 60), good)
+            self.assertEqual(failing.call_count, 1)
+            self.assertEqual(tta.catalog(self.tmp, t0 + tta.RETRY_AFTER + 1), good)
+            self.assertEqual(failing.call_count, 2)
+
+    def test_failed_refresh_backs_off_without_cache(self):
+        failing = mock.Mock(side_effect=common.SourceError("down"))
+        with mock.patch.object(common, "http_get", failing):
+            for dt in (0, 60):
+                with self.assertRaises(common.SourceError):
+                    tta.catalog(self.tmp, 1000.0 + dt)
+            self.assertEqual(failing.call_count, 1)
+            with self.assertRaises(common.SourceError):
+                tta.catalog(self.tmp, 1000.0 + tta.RETRY_AFTER + 1)
+            self.assertEqual(failing.call_count, 2)
 
     def test_corrupt_cache_file_is_ignored(self):
         with open(os.path.join(self.tmp, "tta.json"), "w") as f:

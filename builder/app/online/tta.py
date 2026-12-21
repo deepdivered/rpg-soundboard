@@ -15,6 +15,7 @@ LICENSE = "CC BY-NC-ND 4.0"
 LICENSE_URL = "https://creativecommons.org/licenses/by-nc-nd/4.0/"
 PAGE_SIZE = 20
 CACHE_SECONDS = 24 * 3600
+RETRY_AFTER = 3600   # after a failed refresh, wait this long before trying again
 MAX_BYTES = 5 * 1024 * 1024
 CACHE_NAME = "tta.json"
 
@@ -129,13 +130,16 @@ def _read_cache(path):
     return None
 
 
-def _write_cache(path, entries, now):
+_last_failure = {}   # cache path -> (time, message); used when there is no cache file
+
+
+def _write_cache(path, entries, now, tried=None):
     try:
         folder = os.path.dirname(path)
         os.makedirs(folder, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"fetched": now, "entries": entries}, f)
+            json.dump({"fetched": now, "tried": tried, "entries": entries}, f)
         os.replace(tmp, path)
     except OSError:
         pass
@@ -147,14 +151,25 @@ def catalog(cache_dir, now):
     cached = _read_cache(path)
     if cached and 0 <= now - cached["fetched"] < CACHE_SECONDS:
         return cached["entries"]
+    tried = cached.get("tried") if cached else None
+    if not isinstance(tried, (int, float)):
+        tried = None
+    if tried is not None and 0 <= now - tried < RETRY_AFTER:
+        return cached["entries"]
+    fail = _last_failure.get(path)
+    if not cached and fail and 0 <= now - fail[0] < RETRY_AFTER:
+        raise SourceError(fail[1])
     try:
         page = common.http_get(SITE, allowed_only=True, max_bytes=MAX_BYTES).decode("utf-8", "replace")
         js = common.http_get(find_player_url(page), allowed_only=True, max_bytes=MAX_BYTES).decode("utf-8", "replace")
         entries = parse(page, js)
-    except SourceError:
+    except SourceError as err:
         if cached:
+            _write_cache(path, cached["entries"], cached["fetched"], tried=now)
             return cached["entries"]
+        _last_failure[path] = (now, str(err))
         raise
+    _last_failure.pop(path, None)
     _write_cache(path, entries, now)
     return entries
 
@@ -176,6 +191,9 @@ def search(cache_dir, q, page):
         hay = (e["title"] + " " + " ".join(e["tags"])).lower()
         if all(w in hay for w in words):
             out.append(e)
-    page = max(1, int(page or 1))
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
     start = (page - 1) * PAGE_SIZE
     return [_to_result(e) for e in out[start:start + PAGE_SIZE]]
