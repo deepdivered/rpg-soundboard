@@ -376,6 +376,13 @@ function renderEditor() {
     const warn = "";
     ed.append(h("div", { class: "field" }, h("label", {}, "Mode"), sel,
       h("div", { class: "small" }, MODE_HINTS[sel.value]), warn ? h("div", { class: "small bad" }, warn) : null));
+    if (sel.value === "hold") {
+      const hr = h("input", { type: "checkbox", checked: b.hold_repeat !== false });
+      hr.onchange = () => set((x) => { if (hr.checked) delete x.hold_repeat; else x.hold_repeat = false; });
+      ed.append(h("div", { class: "field" }, h("label", {}, hr, " Repeat while held"),
+        h("div", { class: "small" }, "Ticked: if a sound ends while you're still holding, "
+          + (many ? "the next one plays (in the Order below)" : "it starts over") + " until you let go. Unticked: it plays once and stops at its end.")));
+    }
     if (HOLD_LOOP_MODES.includes(sel.value)) {
       // add-on: left out (effects on, music off) unless it differs
       const hl = h("input", { type: "checkbox", checked: typeof b.hold_loop === "boolean" ? b.hold_loop : holdLoopDefault(b) });
@@ -1255,6 +1262,7 @@ const Sim = (() => {
   const buttonFades = (b) => (typeof b.fade === "boolean" ? b.fade : opt("fades"));
   const buttonFadeIn = (b, usual) => (typeof b.fade_in === "boolean" ? b.fade_in : usual && buttonFades(b));
   const buttonFadeOut = (b) => (typeof b.fade_out === "boolean" ? b.fade_out : buttonFades(b));
+  const holdLoopOne = (b) => b.hold_repeat !== false && (b.sounds || []).length < 2;
   const buttonHoldLoops = (b) => (typeof b.hold_loop === "boolean" ? b.hold_loop : b.type === "effect");
   const buttonRestarts = (b) => (typeof b.restart === "boolean" ? b.restart : b.type === "effect");
   const buttonPlaylist = (b) => filesOf(b).length > 1 && (b.play ? b.play === "playlist" : b.type === "music" && !b.loop);
@@ -1364,7 +1372,7 @@ const Sim = (() => {
   }
   function begin(v, key, slot) {
     const b = B(slot);
-    if (b.hold) { if (pressed.has(key) && start(v, slot, { loop: true })) heldPlay.set(key, v); }
+    if (b.hold) { if (pressed.has(key) && start(v, slot, { loop: holdLoopOne(b) })) heldPlay.set(key, v); }
     else if (b.type === "music") { if (start(v, slot, { fadeIn: true }) && buttonHoldLoops(b)) holds.set(key, [v, slot, performance.now() / 1000]); }
     else if (start(v, slot, { loop: b.play === "loop" }) && buttonHoldLoops(b)) holds.set(key, [v, slot, performance.now() / 1000]);
   }
@@ -1493,7 +1501,7 @@ const Sim = (() => {
         }
       }
       if (voice == null) { const free = EFFECTS.filter((v) => !playing(v)); voice = free.length ? free[0] : started[0]; }
-      if (b.hold) { if (start(voice, slot, { loop: true })) heldPlay.set(key, voice); }
+      if (b.hold) { if (start(voice, slot, { loop: holdLoopOne(b) })) heldPlay.set(key, voice); }
       else if (start(voice, slot, { loop: b.play === "loop" }) && buttonHoldLoops(b)) holds.set(key, [voice, slot, performance.now() / 1000]);
     }
   }
@@ -1520,6 +1528,12 @@ const Sim = (() => {
     for (const v of busy()) {
       if (voices[v].ended) {
         const slot = voices[v].slot, b = B(slot);
+        const held = [...heldPlay].filter(([, x]) => x === v).map(([k]) => k);
+        if (held.length) { // a hold-to-play sound ended while its button is down
+          stopVoice(v);
+          if (!(b && b.hold_repeat !== false && start(v, slot, { loop: false }) !== false)) held.forEach((k) => heldPlay.delete(k));
+          continue;
+        }
         let next = opt("playlists") && !voices[v].fading && !pending && !queued.has(v) && b && (b.type === "music" || b.type === "effect") && buttonPlaylist(b);
         const repeat = voices[v].listRepeat || (b && !b.play); // older builds: playlists go on and on
         const count = voices[v].count || 1;

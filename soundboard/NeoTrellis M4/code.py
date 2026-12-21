@@ -257,6 +257,8 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #                                 (effects start over and music stops unless you say)
 #   toggle / instant              a whole mode: click start, click stop / every press
 #                                 starts it over (once / loop / playlist / hold are modes too)
+#   holdrepeat / holdonce         hold to play: at the end of a sound while still held,
+#                                 play it again (or the next one) / stop
 #   holdloop / noholdloop         holding the button makes it repeat (a playlist: the
 #                                 whole list) / holding does nothing extra
 # Several files with the same number: a random one plays each press.
@@ -334,7 +336,7 @@ def folder_buttons(folder):
             else:
                 kind = "effect"
             button = {"files": [], "color": None, "level": None, "kind": kind,
-                      "folder": folder, "hold": False, "hold_loop": None, "fade": None,
+                      "folder": folder, "hold": False, "hold_loop": None, "hold_repeat": None, "fade": None,
                       "fade_in": None, "fade_out": None, "restart": None, "order": None, "play": None}
             found[number - 1] = button
         for word in words:
@@ -375,6 +377,10 @@ def folder_buttons(folder):
             for word in MODE_WORDS:
                 if word in lower:
                     apply_mode(button, word)
+            if "holdonce" in lower:
+                button["hold_repeat"] = False
+            elif "holdrepeat" in lower:
+                button["hold_repeat"] = True
             if "noholdloop" in lower:
                 button["hold_loop"] = False
             elif "holdloop" in lower:
@@ -451,6 +457,8 @@ def json_banks(setup):
                       "order": order if order in ("random", "sequence") else None,
                       "play": play if play in ("once", "loop", "playlist") else None,
                       "hold_loop": item["hold_loop"] if isinstance(item.get("hold_loop"), bool)
+                      else None,
+                      "hold_repeat": item["hold_repeat"] if isinstance(item.get("hold_repeat"), bool)
                       else None}
             if item.get("mode") in MODES and kind in ("music", "effect"):
                 apply_mode(button, item["mode"])
@@ -870,6 +878,18 @@ def button_playlist(b):
     return b["kind"] == "music"  # old rule: music with several files and no loop
 
 
+def button_hold_repeats(b):
+    """Hold to play: True if the sound carries on (again, or the next one) while held."""
+    return b.get("hold_repeat") is not False
+
+
+def hold_start(voice, slot):
+    """Start a hold-to-play sound. One sound repeating loops in the mixer; with
+    several, the next one starts when each ends (see "Sounds that ended")."""
+    b = B(slot)
+    return start(voice, slot, loop=button_hold_repeats(b) and len(b["files"]) < 2)
+
+
 def button_hold_loops(b):
     """True if holding this button makes its sound repeat (its own mode; else the
     HOLD_TO_LOOP switch, for effects)."""
@@ -1039,7 +1059,7 @@ def begin(voice, key, slot):
     """Start a music or effect button's sound on a free voice."""
     b = B(slot)
     if b["hold"]:
-        if (key is None or key in trellis.pressed_keys) and start(voice, slot, loop=True):
+        if (key is None or key in trellis.pressed_keys) and hold_start(voice, slot):
             held_play[key] = voice  # plays only while held
     elif b["kind"] == "music":
         if start(voice, slot, fade_in=True) and button_hold_loops(b) and key is not None:
@@ -1158,7 +1178,7 @@ def press_effect(key, slot):
         stop(voice)
     gc.collect()
     if B(slot)["hold"]:
-        if start(voice, slot, loop=True):  # plays only while held
+        if hold_start(voice, slot):  # plays only while held
             held_play[key] = voice
     elif start(voice, slot, loop=B(slot).get("play") == "loop") and button_hold_loops(B(slot)):
         holds[key] = (voice, slot, time.monotonic())
@@ -1272,6 +1292,13 @@ while True:
         if not mixer.voice[v].playing:
             slot = playing[v]
             b = B(slot)
+            held = [k for k in held_play if held_play[k] == v]
+            if held:  # a hold-to-play sound ended while its button is down
+                stop(v)
+                if not (b is not None and button_hold_repeats(b) and hold_start(v, slot)):
+                    for k in held:
+                        del held_play[k]
+                continue
             next_track = (PLAYLISTS and v not in fading and pending is None and v not in queued
                           and b is not None and b["kind"] in ("music", "effect")
                           and button_playlist(b))

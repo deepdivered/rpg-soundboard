@@ -15,7 +15,7 @@ import boardspec
 AUDIO = (".mp3", ".wav")
 CONTROL_WORDS = ("stop", "scene", "volup", "voldown", "bank", "duck")
 KINDS = ("effect", "music", "scene", "stop", "volup", "voldown", "duck", "bank")
-SETTING_WORDS = {"bgm", "loop", "hold", "fade", "nofade", "fadein", "nofadein", "fadeout", "nofadeout", "toggle", "instant", "holdloop", "noholdloop", "once", "playlist", "restart",
+SETTING_WORDS = {"bgm", "loop", "hold", "fade", "nofade", "fadein", "nofadein", "fadeout", "nofadeout", "toggle", "instant", "holdloop", "noholdloop", "holdrepeat", "holdonce", "once", "playlist", "restart",
                  "norestart", "inorder", "random"}
 
 
@@ -177,6 +177,8 @@ def folder_buttons(have, folder, read, colors):
                     b["mode"] = mode
                     b["play"] = "once"
                     b["restart"] = mode == "instant"
+            if "holdonce" in lower:
+                b["hold_repeat"] = False
             if "noholdloop" in lower:
                 b["hold_loop"] = False
             elif "holdloop" in lower:
@@ -215,7 +217,7 @@ def from_json(setup, have, colors):
                 b["sounds"] = [find(f, "", have) for f in item.get("files") or [] if isinstance(f, str)]
                 if item.get("mode") in ("toggle", "loop", "hold", "instant", "playlist"):
                     b["mode"] = item["mode"]
-                for k in ("hold", "hold_loop", "fade", "fade_in", "fade_out", "restart"):
+                for k in ("hold", "hold_loop", "hold_repeat", "fade", "fade_in", "fade_out", "restart"):
                     if isinstance(item.get(k), bool):
                         b[k] = item[k]
                 if item.get("play") in ("once", "loop", "playlist"):

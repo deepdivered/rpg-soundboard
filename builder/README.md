@@ -114,6 +114,9 @@ roar.mp3`) and every setting is in the json, so an exported zip needs its `sound
   `instant` (every press starts over) or `playlist` (its sounds once through). It sets `play`, `restart` and
   `hold` for the board; the app writes those too. File-name words: `toggle`, `instant` (and once / loop /
   playlist / hold as before).
+- `hold_repeat` (`false` only): a hold-to-play button plays once and stops at its end even while held.
+  Missing: while held it carries on, the same sound again (one sound) or the next one (several, in their
+  order). File-name words: `holdrepeat` / `holdonce`.
 - `hold_loop` (`true` / `false`): the hold-to-loop add-on, for toggle, instant and playlist. Held, the sound
   keeps repeating (a playlist: the whole list goes round) until tapped. Missing: effects yes, music no.
   File-name words: `holdloop` / `noholdloop`. A playlist with a `mode` plays through once unless held;
