@@ -88,6 +88,7 @@ async function saveNow() {
 function showTab(name) {
   if (!build && name !== "builds") name = "builds";
   currentTab = name;
+  Sim.leaveEdit();
   $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name));
   if (name !== "sim") Sim.stopAll(true);
@@ -246,7 +247,7 @@ function colorPicker(value, onpick, allowDefault = true) {
 }
 
 function renderEditor() {
-  const ed = currentTab === "sim" && Sim.editing() ? $("#simEditor") : $("#editor");
+  const ed = $("#editor");
   ed.innerHTML = "";
   if (!selected) { ed.append(h("p", { class: "hint" }, "Pick a button on the left.")); return; }
   const n = selected;
@@ -500,13 +501,21 @@ const Sim = (() => {
   // what the page can see about sound problems, shown under the grid
   const diag = { failed: [], tap: "", result: "" };
   let editing = false;
+  // Edit: show the Board screen in place of the Simulator; the Simulator tab stays lit, so
+  // "Back to Simulator" flips straight back with your changes
   function setEditing(on) {
     editing = on;
-    $("#simEdit").textContent = "Edit mode: " + (on ? "on" : "off");
-    $("#simEdit").classList.toggle("on", on);
-    $("#simEditor").classList.toggle("hidden", !on);
-    $("#simHelp").textContent = on ? "Edit mode: tap a button to change it. Turn edit mode off to play." : "";
-    if (on) renderEditor();
+    $("#boardPlay").classList.toggle("hidden", !on);
+    if (on) {
+      stopAll(true);
+      curBank = cur;
+      $("#tab-sim").classList.remove("on"); $("#tab-board").classList.add("on");
+      renderBoard();
+    } else {
+      $("#tab-board").classList.remove("on"); $("#tab-sim").classList.add("on");
+      open();
+    }
+    window.scrollTo(0, 0);
   }
   function preload() {
     banks().forEach((bk) => Object.values(bk.buttons).forEach((b) => { if (!b) return; filesOf(b).forEach((s) => load(s)); (b.scene || []).forEach((s) => s.src && load(s.src)); }));
@@ -693,7 +702,6 @@ const Sim = (() => {
       const k = h("div", { class: "simkey" });
       const down = (e) => {
         e.preventDefault();
-        if (editing) { selected = n; curBank = cur; renderEditor(); paint(performance.now() / 1000); return; }
         if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started"; press(n, true); };
       const up = (e) => { if (e && e.type === "pointercancel") diag.result += ", then cancelled"; k.classList.remove("down"); press(n, false); };
       k.addEventListener("pointerdown", (e) => { try { k.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ } down(e); });
@@ -721,7 +729,6 @@ const Sim = (() => {
       const f = (x) => Math.round(Math.min(255, x * s * bright * 1.4));
       k.style.background = col ? `rgb(${f((n2 >> 16) & 255)},${f((n2 >> 8) & 255)},${f(n2 & 255)})` : "#111";
       k.textContent = labelText(b);
-      k.classList.toggle("sel", editing && n === selected && curBank === cur);
     }
     $("#simBank").textContent = String(cur + 1) + " of " + banks().length;
     $("#simVol").textContent = Math.round(master * 100) + "%" + (talk < 0.99 ? " (ducked)" : "");
@@ -730,8 +737,9 @@ const Sim = (() => {
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
   $("#simReset").onclick = () => { reset(); drawBoard(); };
-  $("#simEdit").onclick = () => setEditing(!editing);
-  return { open, reset, preload, editing: () => editing, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
+  $("#simEdit").onclick = () => setEditing(true);
+  $("#boardPlay").onclick = () => setEditing(false);
+  return { open, reset, preload, leaveEdit: () => { editing = false; $("#boardPlay").classList.add("hidden"); }, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
 })();
 
 // ------------------------------------------------------------------ 5. labels
