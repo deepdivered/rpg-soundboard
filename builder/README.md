@@ -45,7 +45,9 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
    **Preview light show** button), an on/off switch for every other feature, all levels and timings, default colors, the welcome
    sound, the board's CircuitPython version (sets mono/stereo and libraries), and whether the zip includes the board program.
 5. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
-   with each label under its hole, and an optional 10 mm caps sheet (text only). Print at 100 %.
+   with each label under its hole, and an optional 10 mm caps sheet (text only). **Save PDF** (Letter or
+   A4) writes an exact-size vector PDF; print it at 100 % / Actual size and check the 100 mm ruler.
+   Mirror caps mirrors the text too, for printing on the back of a clear sheet.
 6. **Export** – converts every sound to 22050 Hz 128 kbps MP3 (mono, or stereo for CircuitPython < 10)
    and makes one zip: `soundboard.json`, `samples/…`, optional `welcome.mp3`, and (optional)
    `code.py`, `color_names.py`, `lib/`. Warns past the board's 8 MB. The **CircuitPython on your board**

@@ -132,9 +132,11 @@
       <label><input type="checkbox" id="labCaps"> 10 mm caps sheet</label>
       <label><input type="checkbox" id="labMirror"> Mirror caps (print on back of clear sheet)</label>
       <label><input type="checkbox" id="labColor" checked> Color edges</label>
-      <button id="labPrint" class="primary">Print</button>
+      <label>Paper <select id="labPaper"><option value="letter">Letter</option><option value="a4">A4</option></select></label>
+      <button id="labPdf" class="primary">Save PDF</button>
+      <button id="labPrint">Print</button>
     </div>
-    <p class="hint noprint">Print at <b>100% / Actual size</b> (not "fit to page"), then check the 100 mm ruler
+    <p class="hint noprint"><b>Save PDF</b> makes a file at exact size. Print it at <b>100% / Actual size</b> (not "fit to page"), then check the 100 mm ruler
       with a real ruler. Frame: 15 mm button pitch, 10.5 mm holes over 10 mm keys, 120 x 60 mm key grid.
       Cut along the outline and the holes. Labels sit under each hole.</p>
     <div id="labelPages" class="labelpages"></div>

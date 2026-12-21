@@ -1715,7 +1715,7 @@ function capsSVG(bk, mirror, useColor) {
     shown.forEach((l, i) => {
       const ty = y + KEY / 2 + (i - (shown.length - 1) / 2) * fs * 1.15 + fs * 0.35;
       const tx = x + KEY / 2;
-      g.append(svgEl("text", { x: tx, y: ty, "font-size": fs.toFixed(2), "text-anchor": "middle", "font-family": "Arial, Helvetica, sans-serif", "font-weight": 600, fill: "#000", transform: mirror ? `translate(${2 * tx},0) scale(-1,1)` : "" }, l));
+      g.append(svgEl("text", { x: tx, y: ty, "font-size": fs.toFixed(2), "text-anchor": "middle", "font-family": "Arial, Helvetica, sans-serif", "font-weight": 600, fill: "#000" }, l));
     });
   }
   svg.append(svgEl("text", { x: m, y: H + 4, "font-size": 2.4, "font-family": "sans-serif" }, `${build.name} · 10 mm caps${mirror ? " (mirrored)" : ""}`));
@@ -1738,6 +1738,111 @@ function renderLabels() {
 }
 ["#labBank", "#labFrame", "#labCaps", "#labMirror", "#labColor"].forEach((s) => ($(s).onchange = renderLabels));
 $("#labPrint").onclick = () => window.print();
+$("#labPdf").onclick = () => {
+  const paper = $("#labPaper").value === "a4" ? [210, 297] : [215.9, 279.4];
+  const svgs = [...$("#labelPages").querySelectorAll(":scope > svg")];
+  if (!svgs.length) { alert("Tick Cut-out frame or 10 mm caps sheet first."); return; }
+  const bytes = labelsPdf(svgs, paper[0], paper[1]);
+  const a = h("a", { href: URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })),
+    download: `${(build.name || "labels").replace(/[\\/:*?"<>|]+/g, " ").trim()} labels.pdf` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+
+// ---- PDF: the label drawings (SVG in mm) written as vector PDF at exact size.
+// Walks the drawn SVGs (rect, line, text) with their transforms; text uses the PDF's
+// built-in Helvetica, measured with the browser's Arial (same widths).
+function pdfClean(t) {
+  // PDF's built-in fonts know Latin-1 letters only: map dashes and quotes, drop symbols
+  t = t.replace(/[\u2212\u2010\u2011]/g, "-").replace(/[\u25a0-\u25ff\u2600-\u27bf]/g, "").replace(/\s+/g, " ").trim().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, "-").replace(/\u2026/g, "...");
+  let out = "";
+  for (const ch of t) { const c = ch.charCodeAt(0); out += c < 32 || c > 255 || ch.length > 1 ? "?" : ch; }
+  return out;
+}
+function pdfText(t) {
+  return t.replace(/[\\()]/g, (m) => "\\" + m);
+}
+const pdfColorCtx = document.createElement("canvas").getContext("2d");
+function pdfColor(v, op) {
+  // any CSS color (#000, #rrggbb, rgb(), names): the canvas turns it into #rrggbb or rgba()
+  pdfColorCtx.fillStyle = "#000000"; pdfColorCtx.fillStyle = v;
+  const c = pdfColorCtx.fillStyle;
+  let rgb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  rgb = rgb ? rgb.slice(1).map((x) => parseInt(x, 16)) : (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+  return rgb.map((x) => (x / 255).toFixed(3)).join(" ") + " " + op;
+}
+function labelsPdf(svgs, pageW, pageH) {
+  const k = 72 / 25.4, margin = 10, gap = 8;
+  const meas = document.createElement("canvas").getContext("2d");
+  const pages = []; let ops = [], y = margin;
+  const n = (v) => (Math.round(v * 1000) / 1000).toString();
+  for (const svg of svgs) {
+    const vb = svg.viewBox.baseVal, w = vb.width, hgt = vb.height;
+    if (y + hgt > pageH - margin && ops.length) { pages.push(ops); ops = []; y = margin; }
+    const ox = margin, oy = y;
+    const root = svg.getCTM().inverse();
+    const toPage = (M, u, v) => { const X = M.a * u + M.c * v + M.e, Y = M.b * u + M.d * v + M.f; return [k * (ox + X), k * (pageH - oy - Y)]; };
+    for (const el of svg.querySelectorAll("rect, line, text")) {
+      const M = root.multiply(el.getCTM());
+      const at = (name, d = 0) => parseFloat(el.getAttribute(name) || d);
+      const fill = el.getAttribute("fill"), stroke = el.getAttribute("stroke");
+      if (el.tagName === "text") {
+        const fs = at("font-size", 2), bold = el.getAttribute("font-weight") === "600";
+        const str = pdfClean(el.textContent || ""); if (!str) continue;
+        meas.font = `${bold ? "bold" : "normal"} 100px Arial, Helvetica, sans-serif`;
+        const tw = meas.measureText(str).width / 100 * fs;
+        const anchor = el.getAttribute("text-anchor");
+        const x0 = at("x") - (anchor === "middle" ? tw / 2 : anchor === "end" ? tw : 0), y0 = at("y");
+        const [E, F] = toPage(M, x0, y0);
+        ops.push(`${pdfColor(fill && fill !== "none" ? fill : "#000000", "rg")} BT /${bold ? "F2" : "F1"} ${n(fs)} Tf ${n(k * M.a)} ${n(-k * M.b)} ${n(-k * M.c)} ${n(k * M.d)} ${n(E)} ${n(F)} Tm (${pdfText(str)}) Tj ET`);
+        continue;
+      }
+      let path;
+      if (el.tagName === "line") {
+        const [a1, b1] = toPage(M, at("x1"), at("y1")), [a2, b2] = toPage(M, at("x2"), at("y2"));
+        path = `${n(a1)} ${n(b1)} m ${n(a2)} ${n(b2)} l`;
+      } else {
+        const x = at("x"), yy = at("y"), W = at("width"), H = at("height"), r = Math.min(at("rx"), W / 2, H / 2), c = r * 0.5523;
+        const P = (u, v) => toPage(M, u, v).map(n).join(" ");
+        path = r > 0
+          ? `${P(x + r, yy)} m ${P(x + W - r, yy)} l ${P(x + W - r + c, yy)} ${P(x + W, yy + r - c)} ${P(x + W, yy + r)} c `
+            + `${P(x + W, yy + H - r)} l ${P(x + W, yy + H - r + c)} ${P(x + W - r + c, yy + H)} ${P(x + W - r, yy + H)} c `
+            + `${P(x + r, yy + H)} l ${P(x + r - c, yy + H)} ${P(x, yy + H - r + c)} ${P(x, yy + H - r)} c `
+            + `${P(x, yy + r)} l ${P(x, yy + r - c)} ${P(x + r - c, yy)} ${P(x + r, yy)} c h`
+          : `${P(x, yy)} m ${P(x + W, yy)} l ${P(x + W, yy + H)} l ${P(x, yy + H)} l h`;
+      }
+      const sw = at("stroke-width", 1) * Math.hypot(M.a, M.b) * k;
+      const f = fill && fill !== "none" ? pdfColor(fill, "rg") : null;
+      const st = stroke && stroke !== "none" ? pdfColor(stroke, "RG") : null;
+      if (!f && !st) continue;
+      ops.push(`${f || ""} ${st ? st + " " + n(sw) + " w" : ""} ${path} ${f && st ? "B" : f ? "f" : "S"}`);
+    }
+    y += hgt + gap;
+  }
+  if (ops.length) pages.push(ops);
+  // assemble: 1 catalog, 2 pages, 3-4 fonts, then a page + content per page
+  const objs = [];
+  const pw = n(pageW * k), ph = n(pageH * k);
+  const kids = pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ");
+  objs.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objs.push(`<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`);
+  objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  pages.forEach((p, i) => {
+    const body = "1 J 1 j\n" + p.join("\n");
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`);
+    objs.push(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
+  });
+  let out = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
+  const offs = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("");
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+  return bytes;
+}
 
 // ------------------------------------------------------------------ 6. export
 function renderExport() {
