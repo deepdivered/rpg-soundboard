@@ -139,6 +139,7 @@ class Mixer:
                 ENDS.append({"t": round(CLOCK[0], 2), "voice": self.voice.index(v)})
 
 
+NVM = [None]
 MIXERS = []
 ENDS = []  # sounds that reached their end
 
@@ -222,6 +223,10 @@ def install_fakes(cp_major):
     pkg.adafruit_fancyled = fancy
     mods["adafruit_fancyled"] = pkg
     mods["adafruit_fancyled.adafruit_fancyled"] = fancy
+    nvm_file = os.path.join(ROOT, "nvm.bin")  # the board's nvm memory, kept between runs
+    nvm = bytearray(REAL_OPEN(nvm_file, "rb").read()) if os.path.exists(nvm_file) else bytearray(8192)
+    mods["microcontroller"] = types.SimpleNamespace(nvm=nvm)
+    NVM[0] = nvm
     for name, mod in mods.items():
         sys.modules[name] = mod
     fake_time = types.ModuleType("time")
@@ -305,6 +310,9 @@ def main():
     report = {"used_json": scope.get("SETUP") is not None, "settings": settings,
               "banks": banks, "played": LOG, "stopped": STOPS, "ended": ENDS, "printed": printed,
               "said": said, "error": error}
+    if NVM[0] is not None:
+        with REAL_OPEN(os.path.join(ROOT, "nvm.bin"), "wb") as f:
+            f.write(bytes(NVM[0]))
     real_print(json.dumps(report, indent=1))
 
 

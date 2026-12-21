@@ -460,7 +460,7 @@ function renderEditor() {
       h("button", { class: "primary", onclick: () => pickSound((picked) => set((x) => { x.scene = (x.scene || []).concat(picked.map((p) => ({ ...p, volume: 100, mode: "loop" }))); })) }, "+ Add sound")));
   }
   const notes = {
-    stop: "Fades out everything (music, effects, scene).", volup: "Overall volume up one step.", voldown: "Overall volume down one step.",
+    stop: "Fades out everything (music, effects, scene).", volup: "The last sound you pressed gets louder. The board remembers it, even after power off.", voldown: "The last sound you pressed gets quieter. The board remembers it, even after power off.",
     duck: "While held, everything drops to the talk level so you can speak.", bank: "Switches to the next bank. Put one on every bank (Copy to all banks).",
   };
   if (notes[b.type]) ed.append(h("p", { class: "hint" }, notes[b.type]));
@@ -1307,11 +1307,28 @@ const Sim = (() => {
     if (!timer) timer = setInterval(tick, 10);
   }
   // keepSounds: the Reset (power) button keeps loaded sounds, like files staying on the board
+  // Vol + / Vol -: the last sound pressed gets louder or quieter (the board remembers it)
+  const setLevels = new Map(); let lastSound = null;
+  function soundLevel(slot, b) {
+    const set = setLevels.get(slot.join(":"));
+    if (set != null) return set;
+    return b.volume != null ? b.volume / 100 : b.type === "music" ? build.settings.music_level : build.settings.effect_level;
+  }
+  function changeLevel(up) {
+    const b = lastSound && B(lastSound);
+    if (!b) { diag.result = "press a sound first"; return; }
+    const step = build.settings.master_step * (up ? 1 : -1);
+    const lv = Math.min(1, Math.max(0.05, Math.round((soundLevel(lastSound, b) + step) * 100) / 100));
+    setLevels.set(lastSound.join(":"), lv);
+    for (const vo of voices) if (vo.node && !vo.fading && same(vo.slot, lastSound)) vo.want = lv;
+    diag.result = "button " + (lastSound[1] + 1) + " volume " + Math.round(lv * 100) + "%";
+  }
   function reset(keepSounds = false) {
     stopAll(true);
     endShow();
     cur = 0; pending = null; sceneOn = null; extras = []; lastFile.clear();
     master = build ? build.settings.master_start : 0.8;
+    setLevels.clear(); lastSound = null;
     lastPress = performance.now() / 1000;
     if (!keepSounds) buffers.clear();
   }
@@ -1337,7 +1354,7 @@ const Sim = (() => {
     else if (!fade) fadeIn = false;
     if (!src) src = pickFile(slot);
     if (loop == null) loop = b.play ? b.play === "loop" : !!b.loop;
-    if (level == null) level = b.volume != null ? b.volume / 100 : b.type === "music" ? build.settings.music_level : build.settings.effect_level;
+    if (level == null) level = soundLevel(slot, b);
     const buf = buffers.get(src);
     if (!buf || buf instanceof Promise) { diag.result = buf === null ? "sound failed to load" : "sound still loading"; load(src); return false; }
     stopVoice(v, false);
@@ -1486,9 +1503,10 @@ const Sim = (() => {
     setupVoices();
     const slot = [cur, n]; const b = B(slot);
     if (!b) return;
+    if (b.type === "music" || b.type === "effect") lastSound = slot;
     if (b.type === "stop") stopAll(false);
     else if (b.type === "bank") { cur = (cur + 1) % banks().length; holds.clear(); }
-    else if (b.type === "volup" || b.type === "voldown") { master = Math.min(1, Math.max(0, master + (b.type === "volup" ? 1 : -1) * build.settings.master_step)); }
+    else if (b.type === "volup" || b.type === "voldown") { changeLevel(b.type === "volup"); return; }
     else if (b.type === "duck") { /* while held */ }
     else if (b.type === "scene") {
       if (pending && pending[0] === "scene" && same(pending[1], slot)) pending = null;
@@ -1607,7 +1625,7 @@ const Sim = (() => {
         if (ctx.state !== "running") { held = true; k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "turning sound on…"; ctx.resume(); return; }
         k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started";
         const kind = (B([cur, n]) || {}).type;
-        const did = { bank: "switched bank", stop: "stopped everything", volup: "volume up", voldown: "volume down", duck: "talk level while held" }[kind];
+        const did = { bank: "switched bank", stop: "stopped everything", duck: "talk level while held" }[kind];
         press(n, true); if (did) diag.result = did; };
       const up = (e) => {
         k.classList.remove("down");

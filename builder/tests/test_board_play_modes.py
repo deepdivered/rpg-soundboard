@@ -697,3 +697,56 @@ class HoldRepeatTest(BoardCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SoundVolumeTest(BoardCase):
+    """Vol + / Vol - change the last sound pressed, and the board remembers it."""
+
+    def board(self, level=80):
+        self.setup_json([effect(1, "a.mp3", volume=level), effect(2, "b.mp3"),
+                         {"button": 31, "type": "voldown"}, {"button": 32, "type": "volup"}])
+
+    def test_changes_last_sound_only(self):
+        self.board()
+        r = self.run_board("0.1:1,0.5:31,0.8:31", seconds=1)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.6)
+        self.assertEqual(r["banks"][0]["2"]["level"], 1.0)
+
+    def test_nothing_pressed_yet(self):
+        self.board()
+        r = self.run_board("0.1:32", seconds=0.5)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.8)
+
+    def test_remembered_after_power_off(self):
+        self.board()
+        self.run_board("0.1:1,0.5:31", seconds=4)  # saved 3 s after the last press
+        r = self.run_board("0.1:1", seconds=0.5)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.7)
+        self.assertEqual(self.starts(r, "a.mp3")[0]["level"], round(0.7 * 0.8, 3))
+
+    def test_not_saved_before_it_settles(self):
+        self.board()
+        self.run_board("0.1:1,0.5:31", seconds=1.5)
+        r = self.run_board("", seconds=0.2)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.8)
+
+    def test_new_volume_in_app_drops_saved_one(self):
+        self.board()
+        self.run_board("0.1:1,0.5:31", seconds=4)
+        self.board(level=50)  # changed in the app and exported again
+        r = self.run_board("", seconds=0.2)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.5)
+
+    def test_limits(self):
+        self.board(level=10)
+        r = self.run_board("0.1:1,0.4:31,0.6:31", seconds=1)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.05)
+        self.board(level=95)
+        r = self.run_board("0.1:1,0.4:32", seconds=1)
+        self.assertEqual(r["banks"][0]["1"]["level"], 1.0)
+
+    def test_playing_sound_changes_now(self):
+        self.setup_json([effect(1, "a.mp3", volume=80, mode="loop"),
+                         {"button": 31, "type": "voldown"}])
+        r = self.run_board("0.1:1,0.5:31", seconds=1.5)
+        self.assertEqual(r["banks"][0]["1"]["level"], 0.7)

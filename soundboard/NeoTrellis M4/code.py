@@ -21,6 +21,12 @@ try:
 except ImportError:
     json = None
 
+try:
+    import microcontroller  # its nvm memory keeps volumes set with Vol + / Vol -
+    NVM = microcontroller.nvm
+except (ImportError, AttributeError):
+    NVM = None
+
 import color_names
 from color_names import *  # pylint: disable=wildcard-import,unused-wildcard-import
 
@@ -38,8 +44,10 @@ MUSIC_LEVEL = 0.5     # Normal music volume. 1.0 = full, 0.5 = half (try 0.4 to 
 EFFECT_LEVEL = 1.0    # Normal effect volume (try 0.6 to 1.0).
 DUCK_SHARE = 0.4      # How far music dips while an effect plays.
                       # 0.4 = drops to 40% of its volume. 1.0 = no dip. 0.0 = silent.
-MASTER_START = 0.8    # Overall volume at power-on, for the volume up/down buttons.
-MASTER_STEP = 0.1     # How much one press of volume up/down changes it.
+MASTER_START = 0.8    # Overall volume of everything (the board has no master buttons:
+                      # use the speaker's own knob).
+MASTER_STEP = 0.1     # How much one press of Vol + / Vol - changes the last sound
+                      # you pressed. The board remembers it, even after power off.
 TALK_SHARE = 0.15     # While the push-to-duck button is held, everything drops to
                       # this share of its volume (0.15 = 15%). 0.0 = silent.
 
@@ -266,8 +274,8 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 # shuffled playlist, one after another.
 # Text files make control buttons:
 #   "32 stop.txt"       stop everything
-#   "30 volup.txt"      overall volume up
-#   "29 voldown.txt"    overall volume down
+#   "30 volup.txt"      the last sound you pressed gets louder (remembered)
+#   "29 voldown.txt"    the last sound you pressed gets quieter (remembered)
 #   "25 bank.txt"       switch to the next bank of sounds
 #   "27 duck.txt"       hold to drop all sounds low while you talk
 #   "31 scene tavern.txt"  a scene: up to 3 sounds at once. One line per
@@ -760,6 +768,67 @@ for bank_number, bank in enumerate(BANKS):
             b["empty"] = True
 gc.collect()
 
+# ---------------------------------------------------------------------------
+# Volumes set with Vol + / Vol -, kept in the board's nvm memory (not a file,
+# so the drive stays writable from your computer). Each saved volume has a
+# check made from the button's files and its usual volume: put a different
+# sound there, or change its volume in the app, and the saved one is dropped.
+# ---------------------------------------------------------------------------
+SAVE_MAGIC = b"SBV1"
+SAVE_SIZE = 4 + 3 * 32 * 3  # magic, then 3 banks x 32 buttons x (level, check, check)
+
+
+def button_check(b):
+    h = 7
+    for ch in "|".join(b["files"]) + "|%s|%d" % (b["kind"], round(b["level"] * 100)):
+        h = (h * 31 + ord(ch)) & 0xFFFF
+    return h
+
+
+def saved_at(slot):
+    return 4 + (slot[0] * 32 + slot[1]) * 3
+
+
+def read_saved_levels():
+    if NVM is None or len(NVM) < SAVE_SIZE:
+        return
+    for n, bank in enumerate(BANKS[:3]):
+        for i, b in enumerate(bank):
+            if b is not None and b["kind"] in ("music", "effect"):
+                b["check"] = button_check(b)
+    data = bytes(NVM[0:SAVE_SIZE])
+    if data[0:4] != SAVE_MAGIC:
+        return
+    for n, bank in enumerate(BANKS[:3]):
+        for i, b in enumerate(bank):
+            if b is None or "check" not in b:
+                continue
+            at = saved_at((n, i))
+            if data[at] <= 100 and data[at + 1] * 256 + data[at + 2] == b["check"]:
+                b["level"] = data[at] / 100
+
+
+def save_levels(slots):
+    if NVM is None or len(NVM) < SAVE_SIZE:
+        return
+    data = bytearray(NVM[0:SAVE_SIZE])
+    if bytes(data[0:4]) != SAVE_MAGIC:
+        data = bytearray(SAVE_MAGIC + bytes([255]) * (SAVE_SIZE - 4))
+    for slot in slots:
+        b = BANKS[slot[0]][slot[1]]
+        if b is None or "check" not in b or slot[0] > 2:
+            continue
+        at = saved_at(slot)
+        data[at] = round(b["level"] * 100)
+        data[at + 1] = b["check"] >> 8
+        data[at + 2] = b["check"] & 0xFF
+    try:
+        NVM[0:SAVE_SIZE] = data  # one write, a few seconds after the last press
+    except (OSError, ValueError, RuntimeError) as error:
+        print("Couldn't save volumes:", error)
+
+
+read_saved_levels()
 cur_bank = 0
 
 
@@ -813,6 +882,9 @@ pending = None         # ("music" or "scene", slot) to start once voices are fre
 scene_on = None        # slot of the scene that's on
 extras = []            # scene random sounds: [due time, path, level, low, high]
 master = MASTER_START
+last_sound = None      # slot of the last music/effect button pressed (for Vol + / -)
+to_save = set()        # slots whose volume changed, saved a few seconds later
+save_due = None
 last_press = time.monotonic()
 last_busy = last_press  # last time a sound played or a scene was on
 dimmed = False
@@ -846,6 +918,26 @@ def button_color(index, share=1.0):
 def light(slot):
     if slot is not None and slot[0] == cur_bank:
         trellis.pixels[key_of(slot[1])] = button_color(slot[1])
+
+
+def change_level(change):
+    """Vol + / Vol -: the last sound pressed gets louder or quieter, and stays so."""
+    global save_due
+    b = B(last_sound) if last_sound is not None else None
+    if b is None or b.get("bad"):
+        print("Volume: press a sound first")
+        return
+    b["level"] = min(1.0, max(0.05, round((b["level"] + change) * 100) / 100))
+    for v in playing:
+        if playing[v] == last_sound and v not in fading:
+            level_want[v] = b["level"]  # glides there like a fade
+    print("Volume of button %d: %d%%" % (last_sound[1] + 1, round(b["level"] * 100)))
+    if last_sound[0] == cur_bank:  # a quick white flash shows which sound changed
+        trellis.pixels[key_of(last_sound[1])] = WHITE
+        time.sleep(0.06)
+        light(last_sound)
+    to_save.add(last_sound)
+    save_due = time.monotonic() + 3
 
 
 def redraw_all():
@@ -1215,6 +1307,8 @@ while True:
         if b is None:
             continue
         kind = b["kind"]
+        if kind in ("music", "effect") and not b.get("bad"):
+            last_sound = slot
         if b.get("bad"):
             if BLINK_BAD:
                 blink_bad([index], times=1)
@@ -1227,9 +1321,7 @@ while True:
         elif kind == "duck":
             pass  # works while held, see push-to-duck below
         elif kind in ("volup", "voldown"):
-            change = MASTER_STEP if kind == "volup" else -MASTER_STEP
-            master = min(1.0, max(0.0, master + change))
-            print("Volume: %d%%" % round(master * 100))
+            change_level(MASTER_STEP if kind == "volup" else -MASTER_STEP)
         elif kind == "scene":
             press_scene(slot)
         elif LAYER:
@@ -1334,6 +1426,10 @@ while True:
             level_out[v] = out
         if v in fading and level_now[v] == 0:
             stop(v)
+    if save_due is not None and now >= save_due:
+        save_due = None
+        save_levels(to_save)
+        to_save.clear()
     start_pending(now)
     start_queued()
     if scene_on is not None:

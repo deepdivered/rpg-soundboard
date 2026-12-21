@@ -26,7 +26,7 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - **Volume per button:** `vol80` word (0-100).
 - **Hold to loop:** hold an effect button HOLD_TIME, it loops (yellow); tap to stop. Effects beyond the free voices replace the oldest.
 - **Hold to play (opt-in):** `hold` word in an effect's name; plays/repeats only while held, fades on release. These skip hold-to-loop.
-- **Control buttons (text files, any extension but .mp3):** `NN stop.txt` fades everything out; `NN volup.txt` / `NN voldown.txt` master volume ±MASTER_STEP; `NN duck.txt` push-to-duck to TALK_SHARE while held; `NN bank.txt` cycles banks; `NN scene name.txt` scene.
+- **Control buttons (text files, any extension but .mp3):** `NN stop.txt` fades everything out; `NN volup.txt` / `NN voldown.txt` change the LAST SOUND PRESSED by ±MASTER_STEP (Ed, Dec 21 2026: he has a hardware master knob), saved in `microcontroller.nvm` with a per-button check (files + kind + usual level) so a new sound or new app volume drops it; written 3 s after the last press; `NN duck.txt` push-to-duck to TALK_SHARE while held; `NN bank.txt` cycles banks; `NN scene name.txt` scene.
 - **Scenes:** lines `file name, volume 0-100, loop | once | random 20-60`. Up to 1+EFFECT_VOICES steady sounds; `random a-b` lines replay every a-b seconds if a voice is free. Press: fade out everything, fade scene in. Press again / stop-all: fade out.
 - **Banks:** folders `/samples/bank1..bank3` with their own numbered files; files in `/samples` root show in every bank unless a bank overrides that number. Bank button color shows the bank. Playing sounds continue across a switch.
 - **Lights:** playing buttons pulse (PULSE); board dims after IDLE_MINUTES without presses.
