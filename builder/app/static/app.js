@@ -214,8 +214,8 @@ function renderGrid() {
     const k = h("div", { class: "key" + (n === selected ? " sel" : "") + (has ? "" : " empty"), draggable: "true",
       style: `background:${has ? color : "#2a2a30"}`, title: has ? `${n}: ${b.label || ""}` : `${n}: empty` },
       h("div", { class: "num" }, String(n)),
-      h("div", { class: "lab" }, has ? (b.label || labelFromSound(b) || "") : ""),
-      h("div", { class: "typ" }, has ? typeShort(b.type) + (missing ? " ⚠" : "") + (b.sounds && b.sounds.length > 1 ? ` ×${b.sounds.length}` : "") : ""));
+      h("div", { class: "lab" }, has ? labelText(b) : ""),
+      h("div", { class: "typ" }, has && labelText(b) !== typeShort(b.type) ? typeShort(b.type) + (missing ? " ⚠" : "") + (b.sounds && b.sounds.length > 1 ? ` ×${b.sounds.length}` : "") : ""));
     k.onclick = () => { selected = n; renderGrid(); renderEditor(); };
     k.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(n));
     k.ondragover = (e) => { e.preventDefault(); k.classList.add("dragover"); };
