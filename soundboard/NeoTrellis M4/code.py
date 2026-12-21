@@ -16,6 +16,10 @@ import audiomixer
 import audiomp3
 import adafruit_fancyled.adafruit_fancyled as fancy
 import adafruit_trellism4
+try:
+    import json
+except ImportError:
+    json = None
 
 import color_names
 from color_names import *  # pylint: disable=wildcard-import,unused-wildcard-import
@@ -75,6 +79,116 @@ SAMPLE_RATE = 22050          # Every MP3 must be this rate. Only change it if yo
 # ===========================================================================
 # END OF SETTINGS. Nothing below needs editing.
 # ===========================================================================
+
+# ---------------------------------------------------------------------------
+# soundboard.json (made by the soundboard builder app)
+# If soundboard.json is on the board next to code.py, it sets every option
+# and every button: the settings above and the file-name rules are not used.
+# Delete soundboard.json to go back to file names (or soundboard.txt).
+# ---------------------------------------------------------------------------
+MUSIC_DIP = True      # music dips under effects
+FADES = True          # fade in / fade out / crossfade (off = instant)
+HOLD_TO_LOOP = True   # hold an effect button to loop it
+HOLD_TO_PLAY = True   # "hold" effects play only while held
+SHUFFLE = True        # random variants and shuffled playlists (off = in order)
+PLAYLISTS = True      # music with several files plays them one after another
+WELCOME = True        # play welcome.mp3 with the light swirl at power-on
+SCENE_RANDOM = True   # scenes' "random" sounds
+BLINK_BAD = True      # blink buttons whose files can't be played
+USE_BANKS = True      # sound banks (off = bank 1 only)
+IDLE_DIM = True       # dim the lights when idle
+
+JSON_NUMBERS = {"music_level": "MUSIC_LEVEL", "effect_level": "EFFECT_LEVEL",
+                "duck_share": "DUCK_SHARE", "master_start": "MASTER_START",
+                "master_step": "MASTER_STEP", "talk_share": "TALK_SHARE",
+                "fade_step": "FADE_STEP", "hold_time": "HOLD_TIME",
+                "release_fade": "RELEASE_FADE", "effect_voices": "EFFECT_VOICES",
+                "brightness": "BRIGHTNESS", "idle_minutes": "IDLE_MINUTES",
+                "idle_brightness": "IDLE_BRIGHTNESS"}
+JSON_SWITCHES = {"music_dip": "MUSIC_DIP", "fades": "FADES", "hold_to_loop": "HOLD_TO_LOOP",
+                 "hold_to_play": "HOLD_TO_PLAY", "shuffle": "SHUFFLE",
+                 "playlists": "PLAYLISTS", "welcome": "WELCOME",
+                 "scene_random": "SCENE_RANDOM", "blink_bad": "BLINK_BAD",
+                 "banks": "USE_BANKS", "pulse": "PULSE", "idle_dim": "IDLE_DIM"}
+JSON_COLORS = {"effect": "EFFECT_COLOR", "music": "MUSIC_COLOR", "scene": "SCENE_COLOR",
+               "stop": "STOP_COLOR", "volume": "VOLUME_COLOR", "duck": "DUCK_COLOR",
+               "playing": "PLAYING_COLOR", "loop": "LOOP_COLOR", "bad_file": "BAD_FILE_COLOR"}
+JSON_KINDS = ("effect", "music", "scene", "stop", "volup", "voldown", "duck", "bank")
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def color_value(value):
+    """A color from soundboard.json: a name like "RED" or "#ff8800". None if not a color."""
+    if is_number(value):
+        return int(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.startswith("#") and len(text) == 7:
+        try:
+            return int(text[1:], 16)
+        except ValueError:
+            return None
+    color = getattr(color_names, text.upper(), None)
+    return color if isinstance(color, int) else None
+
+
+def read_setup():
+    """soundboard.json as a dict, or None to use file names."""
+    if json is None:
+        return None
+    try:
+        with open("soundboard.json", "r") as setup_file:
+            setup = json.load(setup_file)
+    except OSError:
+        return None  # no soundboard.json
+    except ValueError as error:
+        print("soundboard.json has a mistake, using file names instead:", error)
+        return None
+    if not isinstance(setup, dict) or not isinstance(setup.get("banks"), list):
+        print("soundboard.json has no banks list, using file names instead")
+        return None
+    return setup
+
+
+SETUP = read_setup()
+if SETUP is not None:
+    here = globals()
+    numbers = SETUP.get("settings")
+    if isinstance(numbers, dict):
+        for json_key, setting in JSON_NUMBERS.items():
+            if is_number(numbers.get(json_key)):
+                here[setting] = numbers[json_key]
+    switches = SETUP.get("options")
+    if isinstance(switches, dict):
+        for json_key, setting in JSON_SWITCHES.items():
+            if isinstance(switches.get(json_key), bool):
+                here[setting] = switches[json_key]
+    colors = SETUP.get("colors")
+    if isinstance(colors, dict):
+        for json_key, setting in JSON_COLORS.items():
+            color = color_value(colors.get(json_key))
+            if color is not None:
+                here[setting] = color
+        for json_key, setting in (("bank", "BANK_COLORS"), ("intro_swirl", "INTRO_SWIRL")):
+            listed = colors.get(json_key)
+            if isinstance(listed, list):
+                listed = [c for c in (color_value(v) for v in listed) if c is not None]
+                if len(listed) >= (2 if setting == "INTRO_SWIRL" else 1):
+                    here[setting] = listed
+    EFFECT_VOICES = max(1, min(3, int(EFFECT_VOICES)))
+    print("Using soundboard.json")
+
+if not MUSIC_DIP:
+    DUCK_SHARE = 1.0
+if not FADES:
+    FADE_STEP = 1.0
+    RELEASE_FADE = 1.0
+if not IDLE_DIM:
+    IDLE_MINUTES = 0
 
 CHANNELS = 2                  # output is stereo: one channel per speaker
 # CircuitPython 10 and newer play mono MP3s on both speakers.
@@ -204,19 +318,61 @@ def soundboard_txt_buttons():
     return (buttons + [None] * 32)[:32]
 
 
-shared = folder_buttons("")
-BANKS = []
-for n in range(1, 4):
-    own = folder_buttons("bank%d/" % n)
-    if own is not None:
-        BANKS.append([own[i] or (shared[i] if shared else None) for i in range(32)])
+def json_banks(setup):
+    """Banks of buttons from soundboard.json. File names are inside /samples."""
+    banks = []
+    for bank_setup in setup["banks"]:
+        found = [None] * 32
+        items = bank_setup.get("buttons") if isinstance(bank_setup, dict) else None
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict) or not is_number(item.get("button")):
+                continue
+            number = int(item["button"])
+            kind = item.get("type", "effect")
+            if not 1 <= number <= 32:
+                continue
+            if kind not in JSON_KINDS:
+                print("soundboard.json button %d: unknown type %s" % (number, kind))
+                continue
+            files = item.get("files")
+            volume = item.get("volume")
+            loop = item.get("loop")
+            button = {"files": [f for f in files if isinstance(f, str) and f]
+                               if isinstance(files, list) else [],
+                      "color": color_value(item.get("color")),
+                      "level": min(100, max(0, volume)) / 100 if is_number(volume) else None,
+                      "kind": kind, "folder": "", "hold": item.get("hold") is True,
+                      "loop": loop if isinstance(loop, bool) else None}
+            if kind == "scene":
+                sounds = item.get("sounds")
+                button["scene"] = sounds if isinstance(sounds, list) else []
+                button["name"] = str(item.get("label") or "button %d" % number)
+            found[number - 1] = button
+        banks.append(found)
+    if not any(any(bank) for bank in banks):
+        print("soundboard.json has no buttons, using file names instead")
+        return []
+    return banks
+
+
+BANKS = json_banks(SETUP) if SETUP is not None else []
 if not BANKS:
-    BANKS = [shared if shared is not None else soundboard_txt_buttons()]
+    shared = folder_buttons("")
+    for n in range(1, 4):
+        own = folder_buttons("bank%d/" % n)
+        if own is not None:
+            BANKS.append([own[i] or (shared[i] if shared else None) for i in range(32)])
+    if not BANKS:
+        BANKS = [shared if shared is not None else soundboard_txt_buttons()]
+if not USE_BANKS:
+    BANKS = BANKS[:1]
 
 for bank in BANKS:
     for b in bank:
         if b is None:
             continue
+        if not HOLD_TO_PLAY:
+            b["hold"] = False
         if b["color"] is None:
             b["color"] = {"music": MUSIC_COLOR, "stop": STOP_COLOR, "scene": SCENE_COLOR,
                           "volup": VOLUME_COLOR, "voldown": VOLUME_COLOR,
@@ -262,8 +418,11 @@ def right_format(decoder):
 # ---------------------------------------------------------------------------
 # Welcome sound and light swirl (any MP3 format works here)
 # ---------------------------------------------------------------------------
-try:
-    intro = load(1, "welcome.mp3")
+def play_welcome():
+    try:
+        intro = load(1, "welcome.mp3")
+    except OSError:
+        return  # no welcome.mp3, skip the intro
     audio.play(intro)
     swirl = 0
     while audio.playing:
@@ -277,8 +436,10 @@ try:
     audio.stop()
     trellis.pixels.fill(0)
     time.sleep(0.5)
-except OSError:
-    pass  # no welcome.mp3, skip the intro
+
+
+if WELCOME:
+    play_welcome()
 gc.collect()
 
 # ---------------------------------------------------------------------------
@@ -302,11 +463,48 @@ def check_file(path):
     return "bad"
 
 
+def scene_sound(sounds, name, folder, level, mode, low, high, scene_name):
+    """Check one scene sound and add it to sounds. False if it can't play."""
+    if mode == "random" and not SCENE_RANDOM:
+        return True
+    path = folder + name
+    result = check_file(path)
+    if result == "missing" and folder:
+        path = name  # not in the bank folder: try /samples itself
+        result = check_file(path)
+    if result != "ok":
+        if result == "missing":
+            print("Not found:", SAMPLE_FOLDER + path)
+        return False
+    if mode != "random" and len([s for s in sounds if s[2] != "random"]) >= VOICES:
+        print("Scene %s: only %d sounds can play at once" % (scene_name, VOICES))
+        return True
+    sounds.append((path, level, mode, low, max(low, high)))
+    return True
+
+
+def json_scene(items, scene_name):
+    """Scene sounds from soundboard.json: {"file", "volume", "mode", "min", "max"}."""
+    sounds = []
+    problem = False
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("file"), str):
+            continue
+        volume = item.get("volume")
+        level = min(100, max(0, volume)) / 100 if is_number(volume) else 1.0
+        mode = item.get("mode")
+        mode = mode if mode in ("loop", "once", "random") else "once"
+        low = int(item["min"]) if is_number(item.get("min")) else 20
+        high = int(item["max"]) if is_number(item.get("max")) else max(low, 60)
+        if not scene_sound(sounds, item["file"], "", level, mode, low, high, scene_name):
+            problem = True
+    return sounds, problem
+
+
 def read_scene(scene_path, folder):
     """Scene lines: "file name, volume 0-100, loop / once / random 20-60"."""
     sounds = []
     problem = False
-    steady = 0
     try:
         with open(SAMPLE_FOLDER + scene_path, "r") as scene_file:
             for line in scene_file:
@@ -328,22 +526,9 @@ def read_scene(scene_path, folder):
                     mode = "loop"
                 else:
                     mode = "once"
-                path = folder + parts[0]
-                result = check_file(path)
-                if result == "missing" and folder:
-                    path = parts[0]  # not in the bank folder: try /samples itself
-                    result = check_file(path)
-                if result != "ok":
-                    if result == "missing":
-                        print("Not found:", SAMPLE_FOLDER + path)
+                if not scene_sound(sounds, parts[0], folder, level, mode, low, high,
+                                   scene_path):
                     problem = True
-                    continue
-                if mode != "random":
-                    steady += 1
-                    if steady > VOICES:
-                        print("Scene %s: only %d sounds can play at once" % (scene_path, VOICES))
-                        continue
-                sounds.append((path, level, mode, low, max(low, high)))
     except OSError:
         problem = True
     return sounds, problem
@@ -359,7 +544,10 @@ for bank_number, bank in enumerate(BANKS):
             continue
         good = []
         had_problem = False
-        if b["kind"] == "scene":
+        if b["kind"] == "scene" and "scene" in b:
+            b["sounds"], had_problem = json_scene(b["scene"], b["name"])
+            good = b["sounds"]
+        elif b["kind"] == "scene":
             b["sounds"], had_problem = read_scene(b["files"][0], b["folder"])
             good = b["sounds"]
         else:
@@ -472,7 +660,12 @@ def redraw_all():
 
 def pick_file(slot):
     files = B(slot)["files"]
-    choices = [f for f in files if f != last_file.get(slot)] or files
+    last = last_file.get(slot)
+    if not SHUFFLE:  # in order
+        path = files[(files.index(last) + 1) % len(files)] if last in files else files[0]
+        last_file[slot] = path
+        return path
+    choices = [f for f in files if f != last] or files
     path = random.choice(choices)
     last_file[slot] = path
     return path
@@ -483,6 +676,8 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False):
     b = B(slot)
     if path is None:
         path = pick_file(slot)
+    if loop is None:
+        loop = b.get("loop")  # set in soundboard.json
     if loop is None:
         name = path.rsplit("/", 1)[-1]
         stem = name.rsplit(".", 1)[0].lower()
@@ -619,7 +814,7 @@ def press_effect(key, slot):
     if B(slot)["hold"]:
         if start(voice, slot, loop=True):  # plays only while held
             held_play[key] = voice
-    elif start(voice, slot, loop=False):
+    elif start(voice, slot, loop=False) and HOLD_TO_LOOP:
         holds[key] = (voice, slot, time.monotonic())
 
 
@@ -631,8 +826,10 @@ def stop_all():
 
 
 redraw_all()
-blink_bad([i for i in range(32) if BANKS[0][i] is not None and BANKS[0][i].get("bad")])
-redraw_all()
+bad_at_start = [i for i in range(32) if BANKS[0][i] is not None and BANKS[0][i].get("bad")]
+if BLINK_BAD and bad_at_start:
+    blink_bad(bad_at_start)
+    redraw_all()
 
 current_press = set(trellis.pressed_keys)  # ignore a button held from the intro
 next_pulse = 0.0
@@ -654,7 +851,8 @@ while True:
             continue
         kind = b["kind"]
         if b.get("bad"):
-            blink_bad([index], times=1)
+            if BLINK_BAD:
+                blink_bad([index], times=1)
         elif kind == "stop":
             stop_all()
         elif kind == "bank":
@@ -714,7 +912,7 @@ while True:
         if not mixer.voice[v].playing:
             slot = playing[v]
             b = B(slot)
-            next_track = (v == MUSIC_VOICE and v not in fading and pending is None
+            next_track = (PLAYLISTS and v == MUSIC_VOICE and v not in fading and pending is None
                           and b is not None and b["kind"] == "music" and len(b["files"]) > 1)
             stop(v)
             if next_track:
