@@ -880,7 +880,8 @@ last_file = {}         # slot -> file played last time (so variants don't repeat
 holds = {}             # key -> (voice, slot, press time) waiting to see if it's held
 pending = None         # ("music" or "scene", slot) to start once voices are free
 scene_on = None        # slot of the scene that's on
-extras = []            # scene random sounds: [due time, path, level, low, high]
+extras = []            # scene random groups: [due, [(path, level)...], low, high, bag, last, played at]
+voice_file = {}        # voice -> file it was last started with
 master = MASTER_START
 last_sound = None      # slot of the last music/effect button pressed (for Vol + / -)
 to_save = set()        # slots whose volume changed, saved a few seconds later
@@ -1044,6 +1045,7 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False, fade=Non
         light(slot)
         return False
     playing[voice] = slot
+    voice_file[voice] = path
     fading.discard(voice)
     fast.discard(voice)
     looping.discard(voice)
@@ -1226,9 +1228,14 @@ def start_pending(now):
         pending = None
         scene_on = slot
         voice = 0
+        groups = {}
         for path, level, mode, low, high in B(slot)["sounds"]:
             if mode == "random":
-                extras.append([now + random.uniform(low, high), path, level, low, high])
+                if (low, high) not in groups:  # same wait = one group, like one button
+                    groups[(low, high)] = [now + random.uniform(low, high), [], low, high,
+                                           [], None, 0.0]
+                    extras.append(groups[(low, high)])
+                groups[(low, high)][1].append((path, level))
             else:
                 start(voice, slot, loop=(mode == "loop"), path=path, level=level, fade_in=True,
                       fade=FADES)
@@ -1236,14 +1243,44 @@ def start_pending(now):
         light(slot)
 
 
+def next_in_bag(group):
+    """A group's next sound: all of them in a random order, then again, never the
+    same one twice in a row; skips one still playing. None if all are playing."""
+    sounds, bag, last = group[1], group[4], group[5]
+    busy = [voice_file.get(v) for v in playing if playing[v] == scene_on and v not in fading]
+    if not bag:
+        bag.extend(range(len(sounds)))
+        for i in range(len(bag) - 1, 0, -1):  # shuffle
+            k = random.randint(0, i)
+            bag[i], bag[k] = bag[k], bag[i]
+        if len(bag) > 1 and sounds[bag[0]][0] == last:
+            bag.append(bag.pop(0))
+    for n, i in enumerate(bag):
+        if sounds[i][0] not in busy:
+            return bag.pop(n)
+    return None
+
+
 def play_extras(now):
-    """A scene's random sounds: play each when its time comes, if a voice is free."""
-    for extra in extras:
-        if now >= extra[0]:
-            extra[0] = now + random.uniform(extra[3], extra[4])
-            free = free_voice(range(VOICES) if LAYER else EFFECT_VOICE_LIST)
-            if free is not None:
-                start(free, scene_on, loop=False, path=extra[1], level=extra[2], fade=FADES)
+    """A scene's random sounds. Sounds with the same wait (min-max seconds) are one
+    group that works like one button pressed again and again: when its wait is up it
+    plays one of its sounds (all of them in turn, in a random order, never the same
+    one twice in a row). Only 3 sounds play at once, so a group whose time has come
+    waits for a free voice; the group waiting longest goes first."""
+    due = [g for g in extras if now >= g[0]]
+    due.sort(key=lambda g: g[6])
+    for group in due:
+        free = free_voice(range(VOICES) if LAYER else EFFECT_VOICE_LIST)
+        if free is None:
+            return  # all voices busy: the due groups wait their turn
+        i = next_in_bag(group)
+        if i is None:
+            continue  # its sounds are all still playing: waits
+        path, level = group[1][i]
+        group[0] = now + random.uniform(group[2], group[3])
+        if start(free, scene_on, loop=False, path=path, level=level, fade=FADES):
+            group[5] = path
+            group[6] = now
 
 
 def press_effect(key, slot):

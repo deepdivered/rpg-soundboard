@@ -498,7 +498,7 @@ function renderEditor() {
       box.append(row);
     });
     const steady = b.scene.filter((s) => s.mode !== "random").length;
-    ed.append(h("div", { class: "field" }, h("label", {}, `Scene sounds (up to ${voices} loop/once sounds play at once; "random" ones replay every few seconds when a voice is free)`), box,
+    ed.append(h("div", { class: "field" }, h("label", {}, `Scene sounds: up to ${voices} sounds play at once. Add as many "random" ones as you like. Random sounds with the same wait work like one button pressed again and again: when the wait is up, one of them plays (all in turn, random order, never the same twice in a row). Different waits = separate groups.`), box,
       steady > voices ? h("div", { class: "warn small" }, `Only ${voices} of the ${steady} loop/once sounds will play.`) : null,
       h("button", { class: "primary", onclick: () => pickSound((picked) => set((x) => { x.scene = (x.scene || []).concat(picked.map((p) => ({ ...p, volume: 100, mode: "loop" }))); })) }, "+ Add sound")));
   }
@@ -1408,7 +1408,7 @@ const Sim = (() => {
     const vo = voices[v];
     vo.node = ctx.createBufferSource(); vo.node.buffer = buf; vo.node.loop = loop;
     vo.gain = ctx.createGain(); vo.node.connect(vo.gain).connect(masterNode);
-    vo.now = fadeIn ? 0 : level; vo.want = level; vo.loop = loop; vo.slot = slot; vo.fading = false; vo.fast = false; vo.ended = false; vo.noFade = !fade; vo.rising = fadeIn;
+    vo.now = fadeIn ? 0 : level; vo.want = level; vo.loop = loop; vo.slot = slot; vo.src = src; vo.fading = false; vo.fast = false; vo.ended = false; vo.noFade = !fade; vo.rising = fadeIn;
     vo.gain.gain.value = vo.now * master * talk;
     const me = vo.node; me.onended = () => { if (vo.node === me) vo.ended = true; };
     vo.node.start();
@@ -1639,15 +1639,34 @@ const Sim = (() => {
       else if (what === "scene" && !busy().length) {
         pending = null; sceneOn = slot; let v = 0;
         for (const s of B(slot).scene || []) {
-          if (s.mode === "random") { if (opt("scene_random")) extras.push([now + rnd(s.min ?? 20, s.max ?? s.min ?? 60), s]); }
+          if (s.mode === "random") { // same wait = one group, like one button pressed again and again
+            if (!opt("scene_random")) continue;
+            const lo = s.min ?? 20, hi = s.max ?? s.min ?? 60;
+            let g = extras.find((x) => x.lo === lo && x.hi === hi);
+            if (!g) { g = { due: now + rnd(lo, hi), lo, hi, sounds: [], bag: [], last: null, at: 0 }; extras.push(g); }
+            g.sounds.push(s);
+          }
           else if (v < VOICES) { start(v, slot, { loop: s.mode === "loop", src: s.src, level: (s.volume ?? 100) / 100, fadeIn: true, fade: opt("fades") }); v++; }
         }
       }
     }
-    if (sceneOn) for (const e of extras) if (now >= e[0]) {
-      e[0] = now + rnd(e[1].min ?? 20, e[1].max ?? e[1].min ?? 60);
-      const free = freeVoice(layer() ? all : EFFECTS);
-      if (free != null) start(free, sceneOn, { loop: false, src: e[1].src, level: (e[1].volume ?? 100) / 100, fade: opt("fades") });
+    if (sceneOn) {
+      // same rules as the board: each group plays its sounds in turn (random order, never twice in a
+      // row); a due group waits for a free voice (3 at once in all); the one waiting longest goes first
+      const busySrc = voices.filter((vo) => vo.node && !vo.fading && !vo.ended && same(vo.slot, sceneOn)).map((vo) => vo.src);
+      for (const g of extras.filter((x) => now >= x.due).sort((a, b) => a.at - b.at)) {
+        const free = freeVoice(layer() ? all : EFFECTS);
+        if (free == null) break;
+        if (!g.bag.length) {
+          g.bag = g.sounds.map((_, i) => i).sort(() => Math.random() - 0.5);
+          if (g.bag.length > 1 && g.sounds[g.bag[0]].src === g.last) g.bag.push(g.bag.shift());
+        }
+        const n = g.bag.findIndex((i) => !busySrc.includes(g.sounds[i].src));
+        if (n < 0) continue;
+        const s = g.sounds[g.bag.splice(n, 1)[0]];
+        g.due = now + rnd(g.lo, g.hi);
+        if (start(free, sceneOn, { loop: false, src: s.src, level: (s.volume ?? 100) / 100, fade: opt("fades") })) { g.last = s.src; g.at = now; busySrc.push(s.src); }
+      }
     }
     startQueued();
     // idle light show: only while nothing plays; a sound starting ends it

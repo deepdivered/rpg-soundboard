@@ -177,7 +177,7 @@ crowd chatter.mp3, 40, loop
 door creak.mp3, 90, once
 ```
 
-Each line is: the MP3's file name in **/samples**, its volume from 0 to 100, then **loop**, **once**, or **random** with a time range in seconds. A line like **thunder.mp3, 80, random 20-60** plays thunder every 20 to 60 seconds while the scene is on. Random sounds need a free voice, so a scene with random sounds should have 2 or fewer other sounds. The files don't need a button number, so sounds used only in scenes can have plain names.
+Each line is: the MP3's file name in **/samples**, its volume from 0 to 100, then **loop**, **once**, or **random** with a time range in seconds. A line like **thunder.mp3, 80, random 20-60** plays thunder every 20 to 60 seconds while the scene is on. Only 3 sounds play at once, so a scene with random sounds should have 2 or fewer other sounds. Add as many random sounds as you like: **random sounds with the same time range are one group that works like one button pressed again and again**. When its time comes, one of them plays, going through all of them in a random order and never the same one twice in a row. Different time ranges are separate groups, each with its own timing. If every voice is busy, a group waits its turn. The files don't need a button number, so sounds used only in scenes can have plain names.
 
 Pressing a scene button fades out whatever is playing and fades the scene's sounds in. Press it again, or the stop-all button, to fade the scene out. You can still play effects over a scene. Scene buttons are green unless the name has a color word.
 

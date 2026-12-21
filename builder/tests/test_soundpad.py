@@ -93,7 +93,9 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(all(s["type"] == "scene" for s in scenes))
         self.assertNotIn("14", second)  # at most 4 scenes
         modes = [p["mode"] for p in scenes[0]["scene"]]
-        self.assertEqual(modes, ["loop", "loop", "random"])
+        self.assertEqual(modes, ["loop", "loop", "random", "random", "random"])
+        events = [p["src"] for p in scenes[0]["scene"][2:]] + [p["src"] for p in scenes[1]["scene"][2:]]
+        self.assertEqual(len(set(events)), 6)  # each scene gets different events
         self.assertEqual(scenes[0]["label"], "backgrounds 0 + music 0")
         self.assertIn("4 scenes on spare buttons.", notes)
 

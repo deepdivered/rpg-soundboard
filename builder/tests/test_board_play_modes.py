@@ -771,3 +771,41 @@ class SceneRandomWaitTest(BoardCase):
         self.scene()
         r = self.run_board("0.1:1", seconds=15)
         self.assertEqual(len(self.starts(r, "drip.mp3")), 0)
+
+
+class SceneManyRandomTest(BoardCase):
+    """Random sounds with the same wait are one group, like one button pressed again and
+    again: all its sounds in turn, never the same twice in a row; 3 sounds at once in all."""
+
+    def scene(self, groups):
+        sounds = [{"file": "bed.mp3", "mode": "loop", "volume": 50}]
+        self.sample("bed.mp3")
+        for names, lo, hi in groups:
+            for n in names:
+                self.sample(n)
+                sounds.append({"file": n, "mode": "random", "min": lo, "max": hi})
+        self.setup_json([{"button": 1, "type": "scene", "label": "Busy", "sounds": sounds}])
+
+    @staticmethod
+    def seq(r, prefix):
+        return [p["file"].split("/")[-1] for p in r["played"] if p["file"].split("/")[-1].startswith(prefix)]
+
+    def test_one_group_goes_through_all(self):
+        names = ["a%d.mp3" % i for i in range(5)]
+        self.scene([(names, 2, 2)])
+        r = self.run_board("0.1:1", seconds=31)
+        seq = self.seq(r, "a")
+        self.assertGreaterEqual(len(seq), 10)
+        for k in range(0, 10, 5):
+            self.assertEqual(sorted(seq[k:k + 5]), sorted(names))  # every one, then again
+        self.assertFalse([a for a, b in zip(seq, seq[1:]) if a == b])
+        # one group = one sound at a time, about every 2 s
+        times = [p["t"] for p in r["played"] if p["file"].split("/")[-1].startswith("a")]
+        self.assertTrue(all(b - a >= 1.9 for a, b in zip(times, times[1:])))
+
+    def test_two_groups_keep_their_own_timing(self):
+        self.scene([(["f1.mp3", "f2.mp3"], 1, 1), (["s1.mp3", "s2.mp3"], 5, 5)])
+        r = self.run_board("0.1:1", seconds=21)
+        self.assertGreaterEqual(len(self.seq(r, "f")), 6)
+        self.assertTrue(3 <= len(self.seq(r, "s")) <= 4)
+        self.assertTrue(all(p["voice"] in (1, 2) for p in r["played"] if not p["file"].endswith("bed.mp3")))
