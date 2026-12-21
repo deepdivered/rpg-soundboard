@@ -159,6 +159,7 @@ Name each MP3 in **/samples** with its button number first, **01** to **32**. Bu
 - **Volume buttons:** empty text files **30 volup.txt** and **29 voldown.txt** (any numbers) turn the overall volume up or down. Each press is 10%.
 - **Bank button:** an empty text file like **25 bank.txt** switches between sound banks. See below.
 - **No fade:** put **nofade** in a music or effect name, like **29 bgm_drums loop nofade.mp3**. That button starts and stops at once instead of fading. Put **fade** in the name to make a button fade when fades are switched off for the rest (**FADES = False**).
+- **Fade in / fade out on their own:** **fadein** / **nofadein** sets only the start, **fadeout** / **nofadeout** only the end, like **12 bell fadein nofadeout.mp3**. In the app these are two tick boxes on each button.
 - **How a button plays:** put **once**, **loop** or **playlist** in the name. **once** plays one sound and stops, **loop** repeats it until you press again (works on effects too), **playlist** plays all the button's files one after another, like **12 bgm_road playlist 1.mp3**, **12 bgm_road playlist 2.mp3**.
 - **Order:** a button with several files picks a random one each press (never the same twice running). Put **inorder** in the name to go top to bottom instead, or **random** to keep it random when **SHUFFLE = False**.
 - **Press again:** pressing a playing effect starts it over, and pressing playing music stops it. Put **restart** in a music name to make each press start it over, or **norestart** in an effect name to make a second press stop it.

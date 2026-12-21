@@ -357,13 +357,24 @@ function renderEditor() {
         + "Unticked: pressing it again stops it. A looping effect always stops on a tap.")));
   }
   if (SOUND_TYPES.includes(b.type)) {
-    // per-button fade: left out (follows Options) unless it differs from the Fades option
+    // per-button fade in and fade out: each left out (follows Options) unless it differs
     const def = build.options.fades !== false;
-    const c = h("input", { type: "checkbox", checked: typeof b.fade === "boolean" ? b.fade : def });
-    c.onchange = () => set((x) => { if (c.checked === def) delete x.fade; else x.fade = c.checked; });
-    ed.append(h("div", { class: "field" }, h("label", {}, c, b.type === "music" ? " Fade in / out" : " Fade out when stopped"),
-      h("div", { class: "small" }, (b.type === "music" ? "Ticked: fades in and out. " : "Ticked: fades out when stopped or replaced. Effects always start at once. ")
-        + `Unticked: starts and stops instantly. Options default: ${def ? "on" : "off"}.`)));
+    const inDef = b.type === "music" && def;
+    const old = typeof b.fade === "boolean" ? b.fade : null; // older builds: one setting for both
+    const curIn = typeof b.fade_in === "boolean" ? b.fade_in : (b.type === "music" && old != null ? old : inDef);
+    const curOut = typeof b.fade_out === "boolean" ? b.fade_out : (old != null ? old : def);
+    const ci = h("input", { type: "checkbox", checked: curIn });
+    const co = h("input", { type: "checkbox", checked: curOut });
+    const save = () => set((x) => {
+      delete x.fade;
+      if (ci.checked === inDef) delete x.fade_in; else x.fade_in = ci.checked;
+      if (co.checked === def) delete x.fade_out; else x.fade_out = co.checked;
+    });
+    ci.onchange = save; co.onchange = save;
+    ed.append(h("div", { class: "field" }, h("label", {}, ci, " Fade in"), " ", h("label", {}, co, " Fade out"),
+      h("div", { class: "small" }, "Fade in: starts quiet and rises. Fade out: fades away when stopped or replaced. "
+        + "Untick both to start and stop instantly. "
+        + `Usual: ${b.type === "music" ? (def ? "music fades in and out" : "no fades (Fades option is off)") : (def ? "effects start at once and fade out" : "no fades (Fades option is off)")}.`)));
   }
   if (b.type === "effect") {
     const c = h("input", { type: "checkbox", checked: !!b.hold });
@@ -1209,6 +1220,8 @@ const Sim = (() => {
   };
   const layer = () => playMode() === "layer";
   const buttonFades = (b) => (typeof b.fade === "boolean" ? b.fade : opt("fades"));
+  const buttonFadeIn = (b, usual) => (typeof b.fade_in === "boolean" ? b.fade_in : usual && buttonFades(b));
+  const buttonFadeOut = (b) => (typeof b.fade_out === "boolean" ? b.fade_out : buttonFades(b));
   const buttonRestarts = (b) => (typeof b.restart === "boolean" ? b.restart : b.type === "effect");
   const buttonPlaylist = (b) => filesOf(b).length > 1 && (b.play ? b.play === "playlist" : b.type === "music" && !b.loop);
   const banks = () => (opt("banks") ? build.banks : build.banks.slice(0, 1));
@@ -1266,8 +1279,8 @@ const Sim = (() => {
   }
   function start(v, slot, { loop = null, src = null, level = null, fadeIn = false, fade = null } = {}) {
     const b = B(slot);
-    if (fade == null) fade = buttonFades(b);
-    if (!fade) fadeIn = false;
+    if (fade == null) { fadeIn = buttonFadeIn(b, fadeIn); fade = buttonFadeOut(b); }
+    else if (!fade) fadeIn = false;
     if (!src) src = pickFile(slot);
     if (loop == null) loop = b.play ? b.play === "loop" : !!b.loop;
     if (level == null) level = b.volume != null ? b.volume / 100 : b.type === "music" ? build.settings.music_level : build.settings.effect_level;
@@ -1277,7 +1290,7 @@ const Sim = (() => {
     const vo = voices[v];
     vo.node = ctx.createBufferSource(); vo.node.buffer = buf; vo.node.loop = loop;
     vo.gain = ctx.createGain(); vo.node.connect(vo.gain).connect(masterNode);
-    vo.now = fadeIn ? 0 : level; vo.want = level; vo.loop = loop; vo.slot = slot; vo.fading = false; vo.fast = false; vo.ended = false; vo.noFade = !fade;
+    vo.now = fadeIn ? 0 : level; vo.want = level; vo.loop = loop; vo.slot = slot; vo.fading = false; vo.fast = false; vo.ended = false; vo.noFade = !fade; vo.rising = fadeIn;
     vo.gain.gain.value = vo.now * master * talk;
     const me = vo.node; me.onended = () => { if (vo.node === me) vo.ended = true; };
     vo.node.start();
@@ -1479,10 +1492,11 @@ const Sim = (() => {
     const all = voices.map((_, i) => i);
     const dip = (layer() ? all : EFFECTS).some((v) => playing(v) && !voices[v].loop && !voices[v].fading && (B(voices[v].slot) || {}).type === "effect");
     for (const v of busy()) {
-      const vo = voices[v]; const step = vo.noFade ? 1 : vo.fast ? S("release_fade") : fs;
+      const vo = voices[v]; const step = vo.noFade && !vo.rising ? 1 : vo.fast ? S("release_fade") : fs;
       const dipped = dip && (layer() ? (B(vo.slot) || {}).type === "music" : v === 0);
       let target = vo.fading ? 0 : vo.want * (dipped ? S("duck_share") : 1);
       vo.now = vo.now < target ? Math.min(target, vo.now + step) : Math.max(target, vo.now - step);
+      if (vo.now >= vo.want) vo.rising = false;
       if (vo.gain) vo.gain.gain.value = vo.now * master * talk;
       if (vo.fading && vo.now === 0) stopVoice(v);
     }

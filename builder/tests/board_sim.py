@@ -281,7 +281,8 @@ def main():
                     "color": names.get(b.get("color"), "#%06x" % (b.get("color") or 0)),
                     "hold": b.get("hold"), "loop": b.get("loop"), "fade": b.get("fade"),
                     "restart": b.get("restart"), "order": b.get("order"),
-                    "play": b.get("play")}
+                    "play": b.get("play"), "fade_in": b.get("fade_in"),
+                    "fade_out": b.get("fade_out")}
             for flag in ("bad", "empty"):
                 if b.get(flag):
                     item[flag] = True

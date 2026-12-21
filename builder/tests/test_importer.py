@@ -54,6 +54,7 @@ class FileNameTest(unittest.TestCase):
                   "samples/10 bgm_road 1.mp3", "samples/10 bgm_road 2.mp3",
                   "samples/11 bgm_x once restart inorder.mp3", "samples/11 bgm_x b.mp3",
                   "samples/12 drums loop.mp3",
+                  "samples/13 bell fadein nofadeout.mp3",
                   "samples/notes.mp3", "samples/rain.mp3", "samples/thunder.mp3"],
                  {"samples/32 stop.txt": "", "samples/30 volup.txt": "", "samples/27 duck.txt": "",
                   "samples/31 scene storm.txt": "rain.mp3, 40, loop\nthunder.mp3, 90, random 10-30\n"})
@@ -69,6 +70,8 @@ class FileNameTest(unittest.TestCase):
         b11 = btn(r, 11)
         self.assertEqual((b11["play"], b11["restart"], b11["order"]), ("once", True, "sequence"))
         self.assertEqual(btn(r, 12)["play"], "loop")
+        b13 = btn(r, 13)
+        self.assertEqual((b13["fade_in"], b13["fade_out"], b13["label"]), (True, False, "bell"))
         self.assertEqual(btn(r, 32)["type"], "stop")
         self.assertEqual(btn(r, 30)["type"], "volup")
         self.assertEqual(btn(r, 27)["type"], "duck")

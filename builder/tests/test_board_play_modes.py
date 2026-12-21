@@ -263,13 +263,58 @@ class FadeTest(BoardCase):
         self.assertIsNone(r["banks"][0]["3"]["fade"])
 
     def test_fade_words_match_whole_words_only(self):
-        self.sample("01 fadeout boom.mp3")
+        self.sample("01 fadeouts boom.mp3")
         self.sample("02 nofades hit.mp3")
         self.sample("03 bgm_road loop-nofade.mp3")
         r = self.run_board("", seconds=0.2)
         self.assertIsNone(r["banks"][0]["1"]["fade"])
+        self.assertIsNone(r["banks"][0]["1"]["fade_out"])
         self.assertIsNone(r["banks"][0]["2"]["fade"])
         self.assertIs(r["banks"][0]["3"]["fade"], False)
+
+    def test_effect_fade_in(self):
+        self.setup_json([effect(4, "d.mp3", fade_in=True)])
+        r = self.run_board("0.1:4", seconds=1)
+        self.assertEqual(self.starts(r, "d.mp3")[0]["level"], 0)  # starts silent, fades up
+
+    def test_effect_starts_at_once_by_default(self):
+        self.setup_json([effect(4, "d.mp3")])
+        r = self.run_board("0.1:4", seconds=1)
+        self.assertGreater(self.starts(r, "d.mp3")[0]["level"], 0)
+
+    def test_music_no_fade_in_but_fade_out(self):
+        self.setup_json([music(1, "a.mp3", fade_in=False, fade_out=True), self.stop_button()])
+        r = self.run_board("0.1:1,0.5:32", seconds=3)
+        a = self.starts(r, "a.mp3")[0]
+        self.assertGreater(a["level"], 0)  # starts at full volume
+        stop = [x for x in r["stopped"] if x["voice"] == a["voice"]]
+        self.assertTrue(stop and stop[0]["t"] > 0.7)  # fades out
+
+    def test_music_fade_in_but_no_fade_out(self):
+        self.setup_json([music(1, "a.mp3", fade_in=True, fade_out=False), self.stop_button()])
+        r = self.run_board("0.1:1,0.5:32", seconds=3)
+        a = self.starts(r, "a.mp3")[0]
+        self.assertEqual(a["level"], 0)  # fades in
+        stop = [x for x in r["stopped"] if x["voice"] == a["voice"]]
+        self.assertTrue(stop and stop[0]["t"] <= 0.55)  # stops at once
+
+    def test_music_neither_fade(self):
+        self.setup_json([music(1, "a.mp3", fade_in=False, fade_out=False), self.stop_button()])
+        r = self.run_board("0.1:1,0.5:32", seconds=3)
+        a = self.starts(r, "a.mp3")[0]
+        self.assertGreater(a["level"], 0)
+        stop = [x for x in r["stopped"] if x["voice"] == a["voice"]]
+        self.assertTrue(stop and stop[0]["t"] <= 0.55)
+
+    def test_fade_in_out_words(self):
+        self.sample("01 bgm_tavern loop nofadein.mp3")
+        self.sample("02 boom fadein nofadeout.mp3")
+        self.sample("03 hit fadeout.mp3")
+        r = self.run_board("", seconds=0.2)
+        b = r["banks"][0]
+        self.assertEqual((b["1"]["fade_in"], b["1"]["fade_out"]), (False, None))
+        self.assertEqual((b["2"]["fade_in"], b["2"]["fade_out"]), (True, False))
+        self.assertEqual((b["3"]["fade_in"], b["3"]["fade_out"]), (None, True))
 
 
 class PressAgainAndOrderTest(BoardCase):

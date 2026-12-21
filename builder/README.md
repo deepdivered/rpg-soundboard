@@ -110,6 +110,9 @@ roar.mp3`) and every setting is in the json, so an exported zip needs its `sound
   oldest fades out quickly to make room) or `"classic"` (one music voice that crossfades, effects on top).
 - `fade` on an effect or music button: `true` / `false`. Written only when the button differs from the
   `fades` option; missing = follow `fades`. File-name fallback: the words `nofade` / `fade`.
+- `fade_in` / `fade_out` on an effect or music button: `true` / `false`, each on its own (both, one or
+  neither). They win over `fade`. Missing: music fades in, effects start at once; both fade out; all follow
+  `fades`. File-name words: `fadein` / `nofadein`, `fadeout` / `nofadeout`.
 - `play` on an effect or music button: `"once"` (normal), `"loop"` or `"playlist"` (all its files one
   after another; needs 2+ files). Missing = the old rules (music: `loop`, or a playlist when it has several
   files; effects: once). File-name fallback: the words `once` / `loop` / `playlist`.

@@ -62,7 +62,8 @@ PLAY_MODE = "layer"   # How sounds stack up:
                       # Scenes always replace everything.
 FADES = True          # True = sounds fade in and out. False = start and stop at once.
                       # A "nofade" word in a file name turns fades off for that button,
-                      # a "fade" word turns them on.
+                      # a "fade" word turns them on. "fadein" / "nofadein" and
+                      # "fadeout" / "nofadeout" set the start and the end on their own.
 
 # --- Button lights ---
 BRIGHTNESS = 0.1      # Light brightness. 0.05 = dim, 0.3 = bright (higher uses more power).
@@ -247,6 +248,8 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #   vol40                         this button's volume (0 to 100)
 #   hold                          effect plays only while the button is held
 #   nofade / fade                 this button starts and stops at once / fades
+#   fadein / nofadein             this button fades up / starts at full volume
+#   fadeout / nofadeout           this button fades away / stops at once
 #   once / loop / playlist        play one sound once / repeat it / play all its
 #                                 files one after another (loop on effects too)
 #   random / inorder              several files: random (never twice running) or in order
@@ -307,7 +310,7 @@ def folder_buttons(folder):
                 kind = "effect"
             button = {"files": [], "color": None, "level": None, "kind": kind,
                       "folder": folder, "hold": False, "fade": None,
-                      "restart": None, "order": None, "play": None}
+                      "fade_in": None, "fade_out": None, "restart": None, "order": None, "play": None}
             found[number - 1] = button
         for word in words:
             upper = word.upper()
@@ -325,6 +328,14 @@ def folder_buttons(folder):
                 button["fade"] = False
             elif "fade" in lower and button["fade"] is None:
                 button["fade"] = True
+            if "nofadein" in lower:
+                button["fade_in"] = False
+            elif "fadein" in lower and button["fade_in"] is None:
+                button["fade_in"] = True
+            if "nofadeout" in lower:
+                button["fade_out"] = False
+            elif "fadeout" in lower and button["fade_out"] is None:
+                button["fade_out"] = True
             if "norestart" in lower:
                 button["restart"] = False
             elif "restart" in lower and button["restart"] is None:
@@ -390,6 +401,8 @@ def json_banks(setup):
             volume = item.get("volume")
             loop = item.get("loop")
             fade = item.get("fade")
+            fade_in = item.get("fade_in")
+            fade_out = item.get("fade_out")
             restart = item.get("restart")
             order = item.get("order")
             play = item.get("play")
@@ -400,6 +413,8 @@ def json_banks(setup):
                       "kind": kind, "folder": "", "hold": item.get("hold") is True,
                       "loop": loop if isinstance(loop, bool) else None,
                       "fade": fade if isinstance(fade, bool) else None,
+                      "fade_in": fade_in if isinstance(fade_in, bool) else None,
+                      "fade_out": fade_out if isinstance(fade_out, bool) else None,
                       "restart": restart if isinstance(restart, bool) else None,
                       "order": order if order in ("random", "sequence") else None,
                       "play": play if play in ("once", "loop", "playlist") else None}
@@ -739,7 +754,8 @@ looping = set()        # voices that loop
 started = []           # effect voices, oldest first
 fading = set()         # voices fading out, stopped when silent
 fast = set()           # voices fading out quickly (hold sounds let go)
-no_fade = set()        # voices that start and stop at once (fades off for them)
+no_fade = set()        # voices that stop at once (fade out off for them)
+rising = set()         # voices fading in
 queued = {}            # voice -> (key, slot): starts when that voice is free (layer mode)
 held_play = {}         # key -> voice for "hold" sounds playing while held
 talk = 1.0             # push-to-duck share, 1.0 = normal
@@ -827,12 +843,26 @@ def button_fades(b):
     return FADES if b.get("fade") is None else b["fade"]
 
 
+def button_fade_in(b, usual):
+    """True if this button's sound starts silent and fades up. usual: the default
+    for this kind of start (music fades in, effects start at once)."""
+    if b.get("fade_in") is not None:
+        return b["fade_in"]
+    return usual and button_fades(b)
+
+
+def button_fade_out(b):
+    """True if this button's sound fades out when stopped (else it stops at once)."""
+    return button_fades(b) if b.get("fade_out") is None else b["fade_out"]
+
+
 def start(voice, slot, loop=None, path=None, level=None, fade_in=False, fade=None):
     """Play a sound on a voice. Returns True if it started."""
     b = B(slot)
     if fade is None:
-        fade = button_fades(b)
-    if not fade:
+        fade_in = button_fade_in(b, fade_in)
+        fade = button_fade_out(b)
+    elif not fade:
         fade_in = False
     if path is None:
         path = pick_file(slot)
@@ -865,6 +895,10 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False, fade=Non
     fading.discard(voice)
     fast.discard(voice)
     looping.discard(voice)
+    if fade_in:
+        rising.add(voice)
+    else:
+        rising.discard(voice)
     if fade:
         no_fade.discard(voice)
     else:
@@ -889,6 +923,7 @@ def stop(voice):
     fading.discard(voice)
     fast.discard(voice)
     no_fade.discard(voice)
+    rising.discard(voice)
     if voice in started:
         started.remove(voice)
     light(slot)
@@ -1193,7 +1228,7 @@ while True:
     dip = any(v in playing and v not in looping and v not in fading
               and kind_on(v) == "effect" for v in (range(VOICES) if LAYER else EFFECT_VOICE_LIST))
     for v in list(playing):
-        if v in no_fade:
+        if v in no_fade and v not in rising:
             step = 1.0
         else:
             step = RELEASE_FADE if v in fast else FADE_STEP
@@ -1205,6 +1240,8 @@ while True:
                 target *= DUCK_SHARE
         if level_now[v] < target:
             level_now[v] = min(target, level_now[v] + step)
+            if level_now[v] >= level_want[v]:
+                rising.discard(v)
         elif level_now[v] > target:
             level_now[v] = max(target, level_now[v] - step)
         out = level_now[v] * master * talk

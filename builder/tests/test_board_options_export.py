@@ -99,6 +99,19 @@ class ExporterTest(unittest.TestCase):
         self.assertIs(items[2]["fade"], True)
         self.assertNotIn("fade", items[3])
 
+    def test_fade_in_and_out_only_when_set(self):
+        buttons = {
+            "1": {"type": "music", "sounds": [sound("a.mp3")], "fade_in": False, "fade_out": True},
+            "2": {"type": "effect", "sounds": [sound("b.mp3")], "fade_in": True},
+            "3": {"type": "effect", "sounds": [sound("c.mp3")]},
+        }
+        setup, files, _ = self.plan(buttons=buttons)
+        items = {i["button"]: i for i in setup["banks"][0]["buttons"]}
+        self.assertEqual((items[1]["fade_in"], items[1]["fade_out"]), (False, True))
+        self.assertEqual(items[2]["fade_in"], True)
+        self.assertNotIn("fade_out", items[2])
+        self.assertNotIn("fade_in", items[3])
+
     def test_button_play_order_restart_only_when_set(self):
         two = [sound("a.mp3"), sound("b.mp3")]
         buttons = {

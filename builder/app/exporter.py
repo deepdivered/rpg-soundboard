@@ -108,6 +108,9 @@ def build_plan(build, color_names):
                 fade = b.get("fade")
                 if isinstance(fade, bool):  # only when set; else the fades option
                     item["fade"] = fade
+                for k in ("fade_in", "fade_out"):  # each only when set
+                    if isinstance(b.get(k), bool):
+                        item[k] = b[k]
                 restart = b.get("restart")
                 if isinstance(restart, bool):  # only when set; else effects restart, music stops
                     item["restart"] = restart
