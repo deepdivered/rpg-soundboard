@@ -94,6 +94,10 @@ def host_allowed(url):
         return False
     if p.scheme != "https" or not host:
         return False
+    # user@host, backslashes and %-escapes in the host part are read differently by different
+    # parsers; refuse them so what we check is always what urllib connects to.
+    if any(c in p.netloc for c in "@\\%"):
+        return False
     return host in ALLOWED_HOSTS or host.endswith(ALLOWED_SUFFIXES)
 
 
@@ -138,6 +142,13 @@ def host_headers(url):
     return dict(HOST_HEADERS.get(host, {}))
 
 
+def _host(url):
+    try:
+        return (urllib.parse.urlparse(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def _apply_host_headers(req, url):
     """Swap the per-host headers on req for the ones url's host needs."""
     for hdrs in HOST_HEADERS.values():
@@ -154,6 +165,8 @@ class _HostHeaderRedirects(urllib.request.HTTPRedirectHandler):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None:
             _apply_host_headers(new, newurl)
+            if _host(newurl) != _host(req.full_url):
+                new.remove_header("Authorization")   # a key never follows us to another site
         return new
 
 
@@ -261,10 +274,11 @@ def _fetch(url, timeout, headers, allowed_only, max_bytes, sink):
         stream.close()
 
 
-def http_get(url, timeout=15, headers=None, *, allowed_only=False, max_bytes=None):
+def http_get(url, timeout=15, headers=None, *, allowed_only=True, max_bytes=None):
     """GET a URL and return the bytes. Any failure becomes SourceError.
 
-    allowed_only: the URL and every redirect must pass host_allowed() (use for downloads).
+    allowed_only: the URL and every redirect must pass host_allowed() (default; pass False only
+    for an address that is not a download, on purpose).
     max_bytes: raise SourceError if the body is bigger.
     timeout is also a total time limit for the whole read.
     For big files use http_download, which never holds the whole body in memory.

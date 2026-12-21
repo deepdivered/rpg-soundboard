@@ -86,6 +86,19 @@ class HostTests(unittest.TestCase):
                   "file:///etc/passwd", "http://archive.org/x", "https://archive.org.evil.com/"):
             self.assertFalse(common.host_allowed(u), u)
 
+    def test_host_allowed_refuses_tricky_host_parts(self):
+        for u in ("https://evil.com@archive.org/x", "https://archive.org@evil.com/x",
+                  "https://user:pw@archive.org/x", "https://evil.com\\@archive.org/x",
+                  "https://archive.org\\evil.com/x", "https://archive%2eorg/x",
+                  "https://evil.com%40archive.org/x"):
+            self.assertFalse(common.host_allowed(u), u)
+        # the same characters later in the address are fine
+        self.assertTrue(common.host_allowed("https://archive.org/download/a%20b/c@d.mp3"))
+
+    def test_http_get_uses_allow_list_by_default(self):
+        with self.assertRaises(common.SourceError):
+            common.http_get("http://127.0.0.1:1/x")
+
 
 class FolderTests(unittest.TestCase):
     def test_library_folders(self):
@@ -156,7 +169,7 @@ class HttpGetTests(unittest.TestCase):
         cls.srv.server_close()
 
     def test_plain_get(self):
-        self.assertEqual(len(common.http_get(self.base + "/ok")), 5000)
+        self.assertEqual(len(common.http_get(self.base + "/ok", allowed_only=False)), 5000)
 
     def test_redirect_hook_refuses_lan(self):
         h = common._CheckedRedirects()
@@ -175,18 +188,18 @@ class HttpGetTests(unittest.TestCase):
 
     def test_max_bytes(self):
         with self.assertRaises(common.SourceError):
-            common.http_get(self.base + "/ok", max_bytes=1000)
-        self.assertEqual(len(common.http_get(self.base + "/ok", max_bytes=5000)), 5000)
+            common.http_get(self.base + "/ok", max_bytes=1000, allowed_only=False)
+        self.assertEqual(len(common.http_get(self.base + "/ok", max_bytes=5000, allowed_only=False)), 5000)
 
     def test_slow_trickle_hits_deadline(self):
         t0 = time.monotonic()
         with self.assertRaises(common.SourceError):
-            common.http_get(self.base + "/trickle", timeout=1)
+            common.http_get(self.base + "/trickle", timeout=1, allowed_only=False)
         self.assertLess(time.monotonic() - t0, 2.5)
 
     def test_short_body(self):
         with self.assertRaises(common.SourceError):
-            common.http_get(self.base + "/short")
+            common.http_get(self.base + "/short", allowed_only=False)
 
 
 class HttpDownloadTests(unittest.TestCase):
@@ -266,7 +279,15 @@ class _RefH(BaseHTTPRequestHandler):
             self.send_header("Location", "http://%s:%d/echo" % (host, port))
             self.end_headers()
             return
-        if self.path == "/big":
+        if self.path in ("/hop-auth-local", "/hop-auth-same"):
+            host = "localhost" if self.path == "/hop-auth-local" else "127.0.0.1"
+            self.send_response(302)
+            self.send_header("Location", "http://%s:%d/echo-auth" % (host, port))
+            self.end_headers()
+            return
+        if self.path == "/echo-auth":
+            body = (self.headers.get("Authorization") or "").encode()
+        elif self.path == "/big":
             body = b"y" * 300000
         else:
             body = (self.headers.get("Referer") or "").encode()
@@ -310,16 +331,16 @@ class HostHeaderTests(unittest.TestCase):
             self.assertEqual(common.host_headers("https://cdn.freesound.org/x.mp3"), {})
 
     def test_http_get_sends_referer(self):
-        self.assertEqual(common.http_get(self.url("127.0.0.1", "/echo")), REF.encode())
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/echo"), allowed_only=False), REF.encode())
 
     def test_other_host_gets_none(self):
-        self.assertEqual(common.http_get(self.url("localhost", "/echo")), b"")
+        self.assertEqual(common.http_get(self.url("localhost", "/echo"), allowed_only=False), b"")
 
     def test_redirect_onto_host_adds_referer(self):
-        self.assertEqual(common.http_get(self.url("localhost", "/hop-127")), REF.encode())
+        self.assertEqual(common.http_get(self.url("localhost", "/hop-127"), allowed_only=False), REF.encode())
 
     def test_redirect_off_host_drops_referer(self):
-        self.assertEqual(common.http_get(self.url("127.0.0.1", "/hop-local")), b"")
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/hop-local"), allowed_only=False), b"")
 
     def test_checked_redirect_adds_referer(self):
         with mock.patch.object(common, "host_allowed", lambda u: True):
@@ -342,6 +363,18 @@ class HostHeaderTests(unittest.TestCase):
             finally:
                 s.close()
             s.close()  # twice is fine
+
+    def test_authorization_dropped_on_cross_host_redirect(self):
+        auth = {"Authorization": "Token SECRET"}
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/echo-auth"), headers=auth,
+                                         allowed_only=False), b"Token SECRET")
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/hop-auth-same"), headers=auth,
+                                         allowed_only=False), b"Token SECRET")
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/hop-auth-local"), headers=auth,
+                                         allowed_only=False), b"")
+        with mock.patch.object(common, "host_allowed", lambda u: True):
+            self.assertEqual(common.http_get(self.url("127.0.0.1", "/hop-auth-local"), headers=auth),
+                             b"")
 
     def test_open_stream_refuses_unlisted_host(self):
         with self.assertRaises(common.SourceError):

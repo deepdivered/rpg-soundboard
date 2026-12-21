@@ -21,12 +21,19 @@ PAGE_SIZE = 20
 MAX_PAGE = 10
 MAX_SECONDS = 3 * 3600
 MAX_MB = 300
-SEARCH_TIMEOUT = 60
+# The search route gives up on a source after server.SOURCE_TIMEOUT (15 s); yt-dlp must be killed
+# by then too, or each new search would pile up more processes. SLOT_WAIT + SEARCH_TIMEOUT <= 15.
+SEARCH_TIMEOUT = 13
 INFO_TIMEOUT = 60
 DOWNLOAD_TIMEOUT = 1800
 UPDATE_TIMEOUT = 300
 SAMPLE_SECONDS = 120
 SAMPLE_WATCHDOG = 150
+# At most SLOTS yt-dlp runs at once (search, info, samples; the container has 1 GB of memory).
+SLOTS = 3
+SLOT_WAIT = 2
+BUSY = "busy, try again in a moment"
+_SLOTS = threading.BoundedSemaphore(SLOTS)
 # yt-dlp may write fragment files into its working folder (SoundCloud HLS does), and the app's own
 # folder is read-only in the container. So every yt-dlp run gets a fresh scratch folder under
 # <data>/cache, removed when the run ends; leftovers older than SCRATCH_MAX_AGE are swept.
@@ -46,10 +53,20 @@ def _site(site):
 
 
 def _page(page):
+    """Page number 1..MAX_PAGE (odd values -> 1); None past MAX_PAGE (no more results)."""
     try:
-        return min(max(int(page), 1), MAX_PAGE)
+        page = max(int(page), 1)
     except (ValueError, TypeError, OverflowError):
         return 1
+    return None if page > MAX_PAGE else page
+
+
+def _take_slot():
+    """Take one of the SLOTS run slots (waiting up to SLOT_WAIT s) and return the semaphore."""
+    slots = _SLOTS
+    if not slots.acquire(timeout=SLOT_WAIT):
+        raise SourceError(BUSY)
+    return slots
 
 
 def binary(data_dir):
@@ -167,12 +184,16 @@ def _run(args, timeout, what, cwd=None):
 
 
 def _run_scratch(data_dir, args, timeout, what):
-    """_run with a fresh writable working folder that is removed afterwards."""
-    tmp = make_scratch(data_dir)
+    """_run in a run slot, with a fresh writable working folder that is removed afterwards."""
+    slots = _take_slot()
     try:
-        return _run(args, timeout, what, cwd=tmp)
+        tmp = make_scratch(data_dir)
+        try:
+            return _run(args, timeout, what, cwd=tmp)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        slots.release()
 
 
 def _json(text, what):
@@ -231,6 +252,8 @@ def search(data_dir, site, q, page):
     """Up to 20 results for page `page`. yt-dlp can only search 'first N', so ask for 20*page and keep the last 20."""
     prefix = _site(site)["prefix"]
     page = _page(page)
+    if page is None:
+        return []
     q = re.sub(r"\s+", " ", _CTRL.sub(" ", q or "")).strip()
     if not q:
         return []
@@ -269,9 +292,10 @@ class SampleStream:
     close() also removes the run's scratch folder (workdir).
     """
 
-    def __init__(self, src, ff, limit=None, workdir=None):
+    def __init__(self, src, ff, limit=None, workdir=None, slots=None):
         self._src, self._ff = src, ff
         self._workdir = workdir
+        self._slots = slots   # released once, in close()
         self.stdout = ff.stdout
         self._lock = threading.Lock()
         self._closed = False
@@ -289,6 +313,8 @@ class SampleStream:
             _stop(proc)
         if self._workdir:
             shutil.rmtree(self._workdir, ignore_errors=True)
+        if self._slots is not None:
+            self._slots.release()
 
 
 def _stop(proc):
@@ -315,7 +341,12 @@ def sample_stream(data_dir, site, ident):
     Both run in their own scratch folder (SoundCloud HLS writes fragment files there), removed on close.
     """
     url = page_url(site, ident)
-    tmp = make_scratch(data_dir)
+    slots = _take_slot()
+    try:
+        tmp = make_scratch(data_dir)
+    except SourceError:
+        slots.release()
+        raise
     src = ff = None
     try:
         src = subprocess.Popen(
@@ -330,10 +361,11 @@ def sample_stream(data_dir, site, ident):
             if proc is not None:
                 _stop(proc)
         shutil.rmtree(tmp, ignore_errors=True)
+        slots.release()
         raise SourceError("could not start the sample (%s)" % e)
     if src.stdout is not None:
         src.stdout.close()  # ffmpeg owns the pipe now
-    return SampleStream(src, ff, workdir=tmp)
+    return SampleStream(src, ff, workdir=tmp, slots=slots)
 
 
 def _kill_group(proc):

@@ -110,6 +110,18 @@ class SearchTests(unittest.TestCase):
             res, call = self._search(page=bad)
             self.assertIn("ytsearch20:tavern", call[0][0], bad)
 
+    def test_past_max_page_gives_nothing(self):
+        with mock.patch.object(ytdlp.subprocess, "run") as run:
+            self.assertEqual(ytdlp.search("/x", "youtube", "tavern", ytdlp.MAX_PAGE + 1), [])
+            self.assertEqual(ytdlp.search("/x", "soundcloud", "tavern", 50), [])
+        run.assert_not_called()
+        res, call = self._search(page=ytdlp.MAX_PAGE)
+        self.assertIn("ytsearch%d:tavern" % (20 * ytdlp.MAX_PAGE), call[0][0])
+
+    def test_search_timeout_passed(self):
+        res, call = self._search()
+        self.assertEqual(call[1]["timeout"], ytdlp.SEARCH_TIMEOUT)
+
     def test_empty_query_gives_nothing(self):
         with mock.patch.object(ytdlp.subprocess, "run") as run:
             self.assertEqual(ytdlp.search("/x", "youtube", "   ", 1), [])
@@ -507,6 +519,69 @@ class SampleStreamTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(cwd))
         s.close()
         self.assertFalse(os.path.exists(cwd))
+
+class SlotTests(unittest.TestCase):
+    """At most SLOTS yt-dlp runs (search, info, samples) at once; the rest are told to wait."""
+
+    def setUp(self):
+        p1 = mock.patch.object(ytdlp, "_SLOTS", ytdlp.threading.BoundedSemaphore(2))
+        p2 = mock.patch.object(ytdlp, "SLOT_WAIT", 0.05)
+        for p in (p1, p2):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def free(self):
+        n = 0
+        while ytdlp._SLOTS.acquire(blocking=False):
+            n += 1
+        for _ in range(n):
+            ytdlp._SLOTS.release()
+        return n
+
+    def test_three_slots_by_default(self):
+        self.assertEqual(ytdlp.SLOTS, 3)
+
+    def test_busy_when_full(self):
+        ytdlp._SLOTS.acquire()
+        ytdlp._SLOTS.acquire()
+        try:
+            with mock.patch.object(ytdlp.subprocess, "run") as run, \
+                    mock.patch.object(ytdlp.subprocess, "Popen") as popen:
+                for call in (lambda: ytdlp.search("/x", "youtube", "tavern", 1),
+                             lambda: ytdlp.info("/x", "youtube", "vyg5jJrZ42s"),
+                             lambda: ytdlp.sample_stream("/x", "youtube", "vyg5jJrZ42s")):
+                    with self.assertRaises(SourceError) as cm:
+                        call()
+                    self.assertIn("busy, try again in a moment", str(cm.exception))
+            run.assert_not_called()
+            popen.assert_not_called()
+        finally:
+            ytdlp._SLOTS.release()
+            ytdlp._SLOTS.release()
+
+    def test_search_and_info_give_slot_back(self):
+        with mock.patch.object(ytdlp.subprocess, "run", return_value=done(fixture("yt_flat.json"))):
+            ytdlp.search("/x", "youtube", "tavern", 1)
+        with mock.patch.object(ytdlp.subprocess, "run", side_effect=subprocess.TimeoutExpired("y", 1)):
+            with self.assertRaises(SourceError):
+                ytdlp.info("/x", "youtube", "vyg5jJrZ42s")
+        self.assertEqual(self.free(), 2)
+
+    def test_sample_holds_slot_until_close_once(self):
+        fake = mock.Mock(return_value=mock.Mock(stdout=mock.Mock()))
+        with mock.patch.object(ytdlp.subprocess, "Popen", fake):
+            s = ytdlp.sample_stream("/x", "youtube", "vyg5jJrZ42s")
+        self.assertEqual(self.free(), 1)
+        s.close()
+        s.close()
+        self.assertEqual(self.free(), 2)  # BoundedSemaphore would raise on a double release
+
+    def test_sample_start_failure_gives_slot_back(self):
+        with mock.patch.object(ytdlp.subprocess, "Popen", side_effect=FileNotFoundError("x")):
+            with self.assertRaises(SourceError):
+                ytdlp.sample_stream("/x", "youtube", "vyg5jJrZ42s")
+        self.assertEqual(self.free(), 2)
+
 
 class UpdateTests(unittest.TestCase):
     def test_update(self):

@@ -241,7 +241,7 @@ class CrashRouteTests(Base):
 
     def test_update_crash(self):
         with mock.patch.object(ytdlp, "update", side_effect=KeyError("boom")):
-            self.assert_plain_500(self.client.post("/api/online/update-ytdlp"))
+            self.assert_plain_500(self.client.post("/api/online/update-ytdlp", json={}))
 
 
 class SampleAudioTests(Base):
@@ -400,15 +400,48 @@ class SettingsRouteTests(Base):
 
     def test_update_ytdlp(self):
         with mock.patch.object(ytdlp, "update", return_value="2026.12.01"):
-            r = self.client.post("/api/online/update-ytdlp")
+            r = self.client.post("/api/online/update-ytdlp", json={})
         self.assertEqual(r.get_json(), {"version": "2026.12.01"})
         self.assertEqual(self.client.get("/api/online/settings").get_json()["ytdlp_version"],
                          "2026.12.01")
 
     def test_update_ytdlp_error(self):
         with mock.patch.object(ytdlp, "update", side_effect=SourceError("pip failed")):
-            r = self.client.post("/api/online/update-ytdlp")
+            r = self.client.post("/api/online/update-ytdlp", json={})
         self.assertEqual(r.status_code, 502)
+
+    def test_update_ytdlp_needs_json(self):
+        with mock.patch.object(ytdlp, "update", return_value="x") as up:
+            for kw in ({}, {"data": "a=1", "content_type": "application/x-www-form-urlencoded"},
+                       {"data": "{}", "content_type": "text/plain"}):
+                r = self.client.post("/api/online/update-ytdlp", **kw)
+                self.assertEqual(r.status_code, 415, kw)
+                self.assertIn("error", r.get_json())
+        up.assert_not_called()
+
+    def test_ytdlp_search_gives_up_before_the_route(self):
+        self.assertLess(ytdlp.SLOT_WAIT + ytdlp.SEARCH_TIMEOUT, server.SOURCE_TIMEOUT + 0.01)
+
+
+class RootsTests(Base):
+    def test_library_added_when_sound_roots_misses_it(self):
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        with mock.patch.object(server, "ROOTS_ENV", "Sound folder=" + other):
+            r = server.roots()
+        self.assertEqual(r["Sound folder"], os.path.realpath(other))
+        self.assertEqual(r[server.LIBRARY_LABEL], os.path.realpath(self.lib))
+
+    def test_sound_roots_entry_wins(self):
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        with mock.patch.object(server, "ROOTS_ENV", server.LIBRARY_LABEL + "=" + other):
+            self.assertEqual(server.roots(), {server.LIBRARY_LABEL: os.path.realpath(other)})
+
+    def test_missing_library_not_added(self):
+        with mock.patch.object(server, "ROOTS_ENV", ""), \
+                mock.patch.object(server, "LIBRARY", os.path.join(self.tmp, "nope")):
+            self.assertEqual(server.roots(), {})
 
 
 # ------------------------------------------------------------------ saving

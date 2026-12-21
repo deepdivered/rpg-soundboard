@@ -57,6 +57,10 @@ def roots():
             label, path = part.split("=", 1)
             if os.path.isdir(path.strip()):
                 out[label.strip()] = os.path.realpath(path.strip())
+    # "Find sounds" hands saved files over as dir:Sound library/...; keep that label working
+    # even if SOUND_ROOTS forgot it.
+    if LIBRARY_LABEL not in out and os.path.isdir(LIBRARY):
+        out[LIBRARY_LABEL] = os.path.realpath(LIBRARY)
     return out
 
 
@@ -662,6 +666,9 @@ def online_settings_put():
 @app.post("/api/online/update-ytdlp")
 @plain_errors
 def online_update_ytdlp():
+    # JSON only: a plain form post from another website can't send this content type
+    if not request.is_json:
+        return err("send this as JSON", 415)
     try:
         version = ytdlp.update(DATA)
     except online_common.SourceError as exc:
