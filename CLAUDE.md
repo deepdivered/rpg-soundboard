@@ -41,13 +41,13 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - Source: `builder/` (Flask + waitress + ffmpeg, plain-JS front end). Runs on hal9000 as container `soundboard-builder` from `/portainer/Files/AppData/Config/soundboard-builder/compose.yml`, LAN http://192.168.1.111:8810, Tailscale https://soundboard.tailf9328.ts.net (sidecar `ts-soundboard`). Data in that folder's `data/`. Uses the default bridge network (docker has no free subnets on hal9000).
 - **Board side:** code.py reads one `soundboard.json` (all on/off options + what each button does). If it's missing, fall back to file names, then soundboard.txt. Keep file names working.
 - **Every feature becomes an on/off option** in the app (dip, fades, hold to loop, pulse, dimming, banks, etc.).
-- **Six screens:**
+- **Screens** (Board and Simulator were merged into one **Studio** tab with a Play / Edit switch, Dec 20 2026, Ed's request):
   1. Builds: saved builds list; open, copy, download.
-  2. Board: 4x8 grid; tap a button to set sound (upload or pick from a server folder), type (effect, music, scene, stop, volume, duck, bank), color, volume, label.
+  2. Studio, Edit: 4x8 grid; tap a button to set sound (upload or pick from a server folder), type (effect, music, scene, stop, volume, duck, bank), color, volume, label.
+  2. Studio, Play: on-screen board that plays the sounds in the browser (close to the board, not exact).
   3. Options: on/off switches for every feature.
-  4. Simulator: on-screen board that plays the sounds in the browser (close to the board, not exact).
-  5. Labels: true-size print page with a cut-out frame that sits on the board.
-  6. Export: one zip of converted MP3s + soundboard.json to unzip onto CIRCUITPY; a meter warns past the board's 8 MB.
+  4. Labels: true-size print page with a cut-out frame that sits on the board.
+  5. Export: one zip of converted MP3s + soundboard.json to unzip onto CIRCUITPY; a meter warns past the board's 8 MB.
 - **Label sizes (Adafruit spec, product 4021 / 3938):** keys 10 x 10 mm, 15 mm center-to-center (5 mm gaps), key grid 120 x 60 mm (two 60 x 60 mm 4x4 keypads; board 120 x 62 mm). Frame holes about 10.5 mm. Text in the 5 mm strips is tiny, so also offer 10 mm caps printable on clear sheets.
 - **Server:** its own new container with ffmpeg inside, on a free port, own data folder, opened by a Tailscale link like Ed's other apps. Back things up first. Don't touch protected containers (ubooquity-companion, Ubooquity, caddy). Follow Ed's hal9000 change recipe.
 - **Deferred:** icons on labels (text only first); sending files straight to the board (it plugs into Ed's laptop, so download the zip).

@@ -12,9 +12,8 @@
   <div id="buildName" class="buildname"></div>
   <nav id="tabs">
     <button data-tab="builds">Builds</button>
-    <button data-tab="board">Board</button>
+    <button data-tab="board">Studio</button>
     <button data-tab="options">Options</button>
-    <button data-tab="sim">Simulator</button>
     <button data-tab="labels">Labels</button>
     <button data-tab="export">Export</button>
   </nav>
@@ -36,7 +35,7 @@
   <!-- 2. Board -->
   <section id="tab-board" class="tab">
     <div class="row">
-      <button id="boardPlay" class="primary hidden">▶ Back to Simulator</button>
+      <div class="modeswitch"><button data-mode="sim">▶ Play</button><button data-mode="board">✎ Edit</button></div>
       <div id="bankTabs" class="banktabs"></div>
       <div class="meter" id="boardMeter"></div>
     </div>
@@ -67,9 +66,8 @@
   <!-- 4. Simulator -->
   <section id="tab-sim" class="tab">
     <div class="row">
-      <h2>Simulator</h2>
+      <div class="modeswitch"><button data-mode="sim">▶ Play</button><button data-mode="board">✎ Edit</button></div>
       <div id="simStatus" class="hint"></div>
-      <button id="simEdit">✎ Edit buttons</button>
     </div>
     <div class="simwrap">
       <div id="simBoard" class="simboard"></div>

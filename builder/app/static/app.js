@@ -88,14 +88,17 @@ async function saveNow() {
 function showTab(name) {
   if (!build && name !== "builds") name = "builds";
   currentTab = name;
-  Sim.leaveEdit();
-  $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  // Play (sim) and Edit (board) are the two sides of the one Studio tab
+  const tabName = name === "sim" ? "board" : name;
+  $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tabName));
+  $$(".modeswitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === name));
   $$(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name));
   if (name !== "sim") Sim.stopAll(true);
   ({ builds: renderBuilds, board: renderBoard, options: renderOptions, sim: () => Sim.open(),
      labels: renderLabels, export: renderExport })[name]();
   location.hash = build ? name + "/" + build.id : name;
 }
+$$(".modeswitch button").forEach((b) => (b.onclick = () => { showTab(b.dataset.mode); window.scrollTo(0, 0); }));
 function setTabsEnabled() {
   $$("#tabs button").forEach((b) => (b.disabled = !build && b.dataset.tab !== "builds"));
   $("#buildName").textContent = build ? build.name : "No build open";
@@ -500,23 +503,6 @@ const Sim = (() => {
   let timer = null, keys = [], lastPress = 0, dimmed = false;
   // what the page can see about sound problems, shown under the grid
   const diag = { failed: [], tap: "", result: "" };
-  let editing = false;
-  // Edit: show the Board screen in place of the Simulator; the Simulator tab stays lit, so
-  // "Back to Simulator" flips straight back with your changes
-  function setEditing(on) {
-    editing = on;
-    $("#boardPlay").classList.toggle("hidden", !on);
-    if (on) {
-      stopAll(true);
-      curBank = cur;
-      $("#tab-sim").classList.remove("on"); $("#tab-board").classList.add("on");
-      renderBoard();
-    } else {
-      $("#tab-board").classList.remove("on"); $("#tab-sim").classList.add("on");
-      open();
-    }
-    window.scrollTo(0, 0);
-  }
   function preload() {
     banks().forEach((bk) => Object.values(bk.buttons).forEach((b) => { if (!b) return; filesOf(b).forEach((s) => load(s)); (b.scene || []).forEach((s) => s.src && load(s.src)); }));
   }
@@ -737,9 +723,7 @@ const Sim = (() => {
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
   $("#simReset").onclick = () => { reset(); drawBoard(); };
-  $("#simEdit").onclick = () => setEditing(true);
-  $("#boardPlay").onclick = () => setEditing(false);
-  return { open, reset, preload, leaveEdit: () => { editing = false; $("#boardPlay").classList.add("hidden"); }, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
+  return { open, reset, preload, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
 })();
 
 // ------------------------------------------------------------------ 5. labels

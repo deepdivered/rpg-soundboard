@@ -8,16 +8,17 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
 ## Screens
 
 1. **Builds** – saved builds. Open, copy, rename, delete (moved to `data/trash`), download the zip.
-2. **Board** – the 4 x 8 grid, with bank tabs (up to 3). Click a button to set its type (effect, music,
-   scene, stop, volume up/down, push-to-duck, bank), label, color, volume, loop / hold, and its sounds.
-   Sounds come from an upload, from earlier uploads, or from a folder on the server. Several sounds on an
-   effect = a random one each press; on music = a playlist. Drag a button onto another to swap them.
+2. **Studio** – the 4 x 8 grid with a **▶ Play / ✎ Edit** switch at the top.
+   - **Edit:** bank tabs (up to 3). Click a button to set its type (effect, music, scene, stop, volume
+     up/down, push-to-duck, bank), label, color, volume, loop / hold, and its sounds. Sounds come from an
+     upload, from earlier uploads, or from a folder on the server. Several sounds on an effect = a random
+     one each press; on music = a playlist. Drag a button onto another to swap them.
+   - **Play:** the board in the browser, playing the converted sounds. Close to the board, not exact.
 3. **Options** – an on/off switch for every feature, all levels and timings, default colors, the welcome
    sound, the board's CircuitPython version (sets mono/stereo and libraries), and whether the zip includes the board program.
-4. **Simulator** – the board in the browser, playing the converted sounds. Close to the board, not exact.
-5. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
+4. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
    with each label under its hole, and an optional 10 mm caps sheet (text only). Print at 100 %.
-6. **Export** – converts every sound to 22050 Hz 128 kbps MP3 (mono, or stereo for CircuitPython < 10)
+5. **Export** – converts every sound to 22050 Hz 128 kbps MP3 (mono, or stereo for CircuitPython < 10)
    and makes one zip: `soundboard.json`, `samples/…`, optional `welcome.mp3`, and (optional)
    `code.py`, `color_names.py`, `lib/`. Warns past the board's 8 MB. The **CircuitPython on your board**
    choice in Options (10-11, 8-9 or 7) sets mono or stereo and which `lib/` goes in the zip.
