@@ -1,0 +1,181 @@
+"""Tabletop Audio source: reads the site's track list (once a day) and searches it."""
+import json
+import os
+import re
+import tempfile
+from html.parser import HTMLParser
+from urllib.parse import urljoin
+
+from . import common
+from .common import SourceError, make_result
+
+SOURCE = "Tabletop Audio"
+SITE = "https://tabletopaudio.com/"
+LICENSE = "CC BY-NC-ND 4.0"
+LICENSE_URL = "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+PAGE_SIZE = 20
+CACHE_SECONDS = 24 * 3600
+MAX_BYTES = 5 * 1024 * 1024
+CACHE_NAME = "tta.json"
+
+_NICE = {"scifi": "Sci-Fi"}
+_SKIP_CLASSES = {"col-md-3", "mix"}
+
+_SONG_RE = re.compile(
+    r'song_(\d+)\s*:\s*\{\s*title\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*artist\s*:\s*\w+\s*,'
+    r'\s*mp3\s*:\s*(?:(\w+)\s*\+\s*)?"((?:[^"\\]|\\.)*)"\s*\}'
+)
+_BASE_RE = re.compile(r'\b(\w+)\s*=\s*"(https?://sounds\.tabletopaudio\.com/[^"]*)"')
+_SCRIPT_RE = re.compile(r'<script[^>]+src=["\']([^"\']*tta[^"\']*\.js[^"\']*)["\']', re.I)
+
+
+def _unescape(s):
+    try:
+        return json.loads('"%s"' % s)
+    except ValueError:
+        return s
+
+
+class _CardParser(HTMLParser):
+    """Collects, for each data-track="song_N", the genre classes and type text of its card."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.cards = {}      # num -> list of tags
+        self._classes = []
+        self._kind = ""
+        self._in_i = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = (a.get("class") or "").split()
+        if tag == "div" and "mix" in cls:
+            self._classes = [c for c in cls if c not in _SKIP_CLASSES]
+            self._kind = ""
+        elif tag == "i":
+            self._in_i = True
+        track = a.get("data-track") or ""
+        m = re.fullmatch(r"song_(\d+)", track)
+        if m:
+            num = int(m.group(1))
+            if num not in self.cards:
+                self.cards[num] = self._make_tags()
+
+    def handle_endtag(self, tag):
+        if tag == "i":
+            self._in_i = False
+
+    def handle_data(self, data):
+        if self._in_i and not self._kind:
+            self._kind = data.strip()
+
+    def _make_tags(self):
+        words = [_NICE.get(c, c.capitalize()) for c in self._classes]
+        for part in self._kind.split("+"):
+            part = part.strip()
+            if part:
+                words.append(part.capitalize())
+        seen, tags = set(), []
+        for w in words:
+            if w.lower() not in seen:
+                seen.add(w.lower())
+                tags.append(w)
+        return tags
+
+
+def find_player_url(page_html):
+    """The player script's address, read from the page (its ?d= part changes)."""
+    m = _SCRIPT_RE.search(page_html)
+    if not m:
+        raise SourceError("Tabletop Audio changed its page, can't read the track list")
+    return urljoin(SITE, m.group(1))
+
+
+def parse(page_html, player_js):
+    """Catalog entries {num, title, tags, mp3} from the page cards and the player script."""
+    bases = {name: url for name, url in _BASE_RE.findall(player_js)}
+    entries = []
+    for num, title, var, path in _SONG_RE.findall(player_js):
+        path = _unescape(path)
+        if var:
+            if var not in bases:
+                continue
+            mp3 = bases[var] + path
+        else:
+            mp3 = path
+        entries.append({"num": int(num), "title": _unescape(title), "tags": [], "mp3": mp3})
+    if not entries:
+        raise SourceError("Tabletop Audio changed its page, can't read the track list")
+    parser = _CardParser()
+    try:
+        parser.feed(page_html)
+        parser.close()
+    except Exception:
+        pass
+    for e in entries:
+        e["tags"] = parser.cards.get(e["num"], [])
+    entries.sort(key=lambda e: e["num"])
+    return entries
+
+
+def _read_cache(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data.get("entries"), list) and isinstance(data.get("fetched"), (int, float)):
+            return data
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _write_cache(path, entries, now):
+    try:
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"fetched": now, "entries": entries}, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def catalog(cache_dir, now):
+    """The track list. Fetched at most once per 24 h; stale copy used if the site fails."""
+    path = os.path.join(cache_dir, CACHE_NAME)
+    cached = _read_cache(path)
+    if cached and 0 <= now - cached["fetched"] < CACHE_SECONDS:
+        return cached["entries"]
+    try:
+        page = common.http_get(SITE, allowed_only=True, max_bytes=MAX_BYTES).decode("utf-8", "replace")
+        js = common.http_get(find_player_url(page), allowed_only=True, max_bytes=MAX_BYTES).decode("utf-8", "replace")
+        entries = parse(page, js)
+    except SourceError:
+        if cached:
+            return cached["entries"]
+        raise
+    _write_cache(path, entries, now)
+    return entries
+
+
+def _to_result(e):
+    return make_result(
+        source=SOURCE, id=str(e["num"]), title=e["title"], creator=SOURCE,
+        license=LICENSE, license_url=LICENSE_URL, page_url=SITE,
+        sample_url=e["mp3"], sample_kind="audio", ext="mp3", free=True,
+    )
+
+
+def search(cache_dir, q, page):
+    """Results for q (every word must be in the title or tags), 20 per page, page from 1."""
+    import time
+    words = (q or "").lower().split()
+    out = []
+    for e in catalog(cache_dir, time.time()):
+        hay = (e["title"] + " " + " ".join(e["tags"])).lower()
+        if all(w in hay for w in words):
+            out.append(e)
+    page = max(1, int(page or 1))
+    start = (page - 1) * PAGE_SIZE
+    return [_to_result(e) for e in out[start:start + PAGE_SIZE]]

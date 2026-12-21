@@ -1,0 +1,2 @@
+/* trimmed fixture */
+var e="https://sounds.tabletopaudio.com/",i="Tabletop Audio";if(SongList={song_1:{title:"The Inner Core",artist:i,mp3:e+"1_The_Inner_Core.mp3"},song_2:{title:"Bubbling Pools",artist:i,mp3:e+"2_Bubbling_Pools.mp3"},song_3:{title:"March of the Faithful",artist:i,mp3:e+"3_The_March_of_the_Faithful.mp3"},song_13:{title:"Cave of Time",artist:i,mp3:e+"13_Cave_of_Time.mp3"},song_14:{title:"Protean Fields",artist:i,mp3:e+"14_Protean_Fields.mp3"}},window.location.href.indexOf("?")>-1){}
