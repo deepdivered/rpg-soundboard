@@ -209,7 +209,7 @@ function renderGrid() {
   for (let n = 1; n <= 32; n++) {
     const b = btn(n);
     const has = b && b.type;
-    const color = has ? brighten(colorHex(b.color, b.type)) : "#2a2a30";
+    const color = !has ? "#2a2a30" : b.type === "bank" ? brighten(colorHex(bankColor(curBank), "bank")) : brighten(colorHex(b.color, b.type));
     const missing = has && ((SOUND_TYPES.includes(b.type) && !(b.sounds || []).length) || (b.type === "scene" && !(b.scene || []).length));
     const k = h("div", { class: "key" + (n === selected ? " sel" : "") + (has ? "" : " empty"), draggable: "true",
       style: `background:${has ? color : "#2a2a30"}`, title: has ? `${n}: ${b.label || ""}` : `${n}: empty` },
@@ -249,6 +249,8 @@ function colorPicker(value, onpick, allowDefault = true) {
   return wrap;
 }
 
+function bankColor(i) { return (build.colors.bank || SPEC.bank_colors)[i % 3]; }
+function closeEditor() { saveNow(); selected = null; renderGrid(); renderEditor(); }
 function renderEditor() {
   const ed = $("#editor");
   ed.innerHTML = "";
@@ -257,6 +259,7 @@ function renderEditor() {
   let b = btn(n);
   const set = (fn) => { b = btn(n) || (bank().buttons[String(n)] = { type: "effect" }); fn(b); markDirty(); renderGrid(); renderEditor(); $("#boardMeter").innerHTML = meterHTML(estBytes(), "Estimated size"); Sim.preload(); };
   ed.append(h("div", { class: "row" }, h("h3", {}, `Button ${n}` + (build.banks.length > 1 ? ` · bank ${curBank + 1}` : "")),
+    h("button", { class: "primary", onclick: closeEditor }, "💾 Save"),
     h("button", { onclick: () => { delete bank().buttons[String(n)]; markDirty(); renderBoard(); } }, "Clear"),
     build.banks.length > 1 ? h("button", { onclick: () => {
       if (!b) return;
@@ -276,8 +279,14 @@ function renderEditor() {
   const lab = h("input", { value: b.label || "", maxlength: 40, placeholder: "Text for the printed label" });
   lab.oninput = () => { b.label = lab.value; markDirty(); renderGrid(); };
   ed.append(h("div", { class: "field" }, h("label", {}, "Label"), lab));
-  ed.append(h("div", { class: "field" }, h("label", {}, "Color" + (b.type === "bank" ? " (the bank button shows the bank's color instead)" : "")),
-    colorPicker(b.color || null, (c) => set((x) => { if (c) x.color = c; else delete x.color; }))));
+  if (b.type === "bank") {
+    // on the board the bank button lights in the color of the bank you're on, so pick those colors here
+    build.banks.forEach((_, i) => ed.append(h("div", { class: "field" }, h("label", {}, `Color while on bank ${i + 1}`),
+      colorPicker(bankColor(i), (c) => set(() => { build.colors.bank = [...(build.colors.bank || SPEC.bank_colors)]; build.colors.bank[i] = c; }), false))));
+  } else {
+    ed.append(h("div", { class: "field" }, h("label", {}, "Color"),
+      colorPicker(b.color || null, (c) => set((x) => { if (c) x.color = c; else delete x.color; }))));
+  }
 
   if (["effect", "music", "scene"].includes(b.type)) {
     const useDef = b.volume == null;
@@ -341,6 +350,7 @@ function renderEditor() {
     duck: "While held, everything drops to the talk level so you can speak.", bank: "Switches to the next bank. Put one on every bank (Copy to all banks).",
   };
   if (notes[b.type]) ed.append(h("p", { class: "hint" }, notes[b.type]));
+  ed.append(h("button", { class: "primary", style: "margin-top:12px", onclick: closeEditor }, "💾 Save"));
 }
 
 let previewEl = null;
@@ -688,7 +698,10 @@ const Sim = (() => {
       const k = h("div", { class: "simkey" });
       const down = (e) => {
         e.preventDefault();
-        if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started"; press(n, true); };
+        if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started";
+        const kind = (B([cur, n]) || {}).type;
+        const did = { bank: "switched bank", stop: "stopped everything", volup: "volume up", voldown: "volume down", duck: "talk level while held" }[kind];
+        press(n, true); if (did) diag.result = did; };
       const up = (e) => { if (e && e.type === "pointercancel") diag.result += ", then cancelled"; k.classList.remove("down"); press(n, false); };
       k.addEventListener("pointerdown", (e) => { try { k.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ } down(e); });
       k.addEventListener("pointerup", up); k.addEventListener("pointercancel", up);
