@@ -257,8 +257,8 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #                                 (effects start over and music stops unless you say)
 #   toggle / instant              a whole mode: click start, click stop / every press
 #                                 starts it over (once / loop / playlist / hold are modes too)
-#   holdrepeat / holdonce         hold to play: at the end of a sound while still held,
-#                                 play it again (or the next one) / stop
+#   holdsame / holdnext           hold to play with several files: while held, repeat the
+#                                 same one / go on to the next one (the default)
 #   holdloop / noholdloop         holding the button makes it repeat (a playlist: the
 #                                 whole list) / holding does nothing extra
 # Several files with the same number: a random one plays each press.
@@ -336,7 +336,7 @@ def folder_buttons(folder):
             else:
                 kind = "effect"
             button = {"files": [], "color": None, "level": None, "kind": kind,
-                      "folder": folder, "hold": False, "hold_loop": None, "hold_repeat": None, "fade": None,
+                      "folder": folder, "hold": False, "hold_loop": None, "hold_same": None, "fade": None,
                       "fade_in": None, "fade_out": None, "restart": None, "order": None, "play": None}
             found[number - 1] = button
         for word in words:
@@ -377,10 +377,10 @@ def folder_buttons(folder):
             for word in MODE_WORDS:
                 if word in lower:
                     apply_mode(button, word)
-            if "holdonce" in lower:
-                button["hold_repeat"] = False
-            elif "holdrepeat" in lower:
-                button["hold_repeat"] = True
+            if "holdsame" in lower:
+                button["hold_same"] = True
+            elif "holdnext" in lower:
+                button["hold_same"] = False
             if "noholdloop" in lower:
                 button["hold_loop"] = False
             elif "holdloop" in lower:
@@ -458,8 +458,7 @@ def json_banks(setup):
                       "play": play if play in ("once", "loop", "playlist") else None,
                       "hold_loop": item["hold_loop"] if isinstance(item.get("hold_loop"), bool)
                       else None,
-                      "hold_repeat": item["hold_repeat"] if isinstance(item.get("hold_repeat"), bool)
-                      else None}
+                      "hold_same": item.get("hold_same") is True}
             if item.get("mode") in MODES and kind in ("music", "effect"):
                 apply_mode(button, item["mode"])
             if kind == "scene":
@@ -878,16 +877,11 @@ def button_playlist(b):
     return b["kind"] == "music"  # old rule: music with several files and no loop
 
 
-def button_hold_repeats(b):
-    """Hold to play: True if the sound carries on (again, or the next one) while held."""
-    return b.get("hold_repeat") is not False
-
-
 def hold_start(voice, slot):
-    """Start a hold-to-play sound. One sound repeating loops in the mixer; with
-    several, the next one starts when each ends (see "Sounds that ended")."""
+    """Start a hold-to-play sound; it carries on while held. One sound (or hold_same)
+    loops in the mixer; else the next one starts when each ends ("Sounds that ended")."""
     b = B(slot)
-    return start(voice, slot, loop=button_hold_repeats(b) and len(b["files"]) < 2)
+    return start(voice, slot, loop=len(b["files"]) < 2 or b.get("hold_same") is True)
 
 
 def button_hold_loops(b):
@@ -1295,7 +1289,7 @@ while True:
             held = [k for k in held_play if held_play[k] == v]
             if held:  # a hold-to-play sound ended while its button is down
                 stop(v)
-                if not (b is not None and button_hold_repeats(b) and hold_start(v, slot)):
+                if not (b is not None and hold_start(v, slot)):
                     for k in held:
                         del held_play[k]
                 continue

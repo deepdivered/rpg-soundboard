@@ -121,7 +121,7 @@ const MODE_NAMES = { toggle: "Click start / click stop", loop: "Loop", hold: "Ho
 const MODE_HINTS = {
   toggle: "Press: plays once. Press again while it plays: stops it.",
   loop: "Press: repeats until you press it again.",
-  hold: "Sounds only while your finger is on the button; fades when you let go.",
+  hold: "Sounds only while your finger is on the button, repeating while held; fades when you let go.",
   instant: "Every press plays it from the beginning, even while it's playing.",
   playlist: "Plays all its sounds one after another (in the Order below), once through. Press again to stop.",
 };
@@ -376,12 +376,13 @@ function renderEditor() {
     const warn = "";
     ed.append(h("div", { class: "field" }, h("label", {}, "Mode"), sel,
       h("div", { class: "small" }, MODE_HINTS[sel.value]), warn ? h("div", { class: "small bad" }, warn) : null));
-    if (sel.value === "hold") {
-      const hr = h("input", { type: "checkbox", checked: b.hold_repeat !== false });
-      hr.onchange = () => set((x) => { if (hr.checked) delete x.hold_repeat; else x.hold_repeat = false; });
-      ed.append(h("div", { class: "field" }, h("label", {}, hr, " Repeat while held"),
-        h("div", { class: "small" }, "Ticked: if a sound ends while you're still holding, "
-          + (many ? "the next one plays (in the Order below)" : "it starts over") + " until you let go. Unticked: it plays once and stops at its end.")));
+    if (sel.value === "hold" && many) {
+      const hs = h("select", {}, h("option", { value: "next" }, "Next sound (in the Order below)"),
+        h("option", { value: "same" }, "Same sound again"));
+      hs.value = b.hold_same ? "same" : "next";
+      hs.onchange = () => set((x) => { if (hs.value === "same") x.hold_same = true; else delete x.hold_same; });
+      ed.append(h("div", { class: "field" }, h("label", {}, "While held, at the end of a sound"), hs,
+        h("div", { class: "small" }, "It keeps playing until you let go.")));
     }
     if (HOLD_LOOP_MODES.includes(sel.value)) {
       // add-on: left out (effects on, music off) unless it differs
@@ -1262,7 +1263,7 @@ const Sim = (() => {
   const buttonFades = (b) => (typeof b.fade === "boolean" ? b.fade : opt("fades"));
   const buttonFadeIn = (b, usual) => (typeof b.fade_in === "boolean" ? b.fade_in : usual && buttonFades(b));
   const buttonFadeOut = (b) => (typeof b.fade_out === "boolean" ? b.fade_out : buttonFades(b));
-  const holdLoopOne = (b) => b.hold_repeat !== false && (b.sounds || []).length < 2;
+  const holdLoopOne = (b) => !!b.hold_same || (b.sounds || []).length < 2;
   const buttonHoldLoops = (b) => (typeof b.hold_loop === "boolean" ? b.hold_loop : b.type === "effect");
   const buttonRestarts = (b) => (typeof b.restart === "boolean" ? b.restart : b.type === "effect");
   const buttonPlaylist = (b) => filesOf(b).length > 1 && (b.play ? b.play === "playlist" : b.type === "music" && !b.loop);
@@ -1531,7 +1532,7 @@ const Sim = (() => {
         const held = [...heldPlay].filter(([, x]) => x === v).map(([k]) => k);
         if (held.length) { // a hold-to-play sound ended while its button is down
           stopVoice(v);
-          if (!(b && b.hold_repeat !== false && start(v, slot, { loop: false }) !== false)) held.forEach((k) => heldPlay.delete(k));
+          if (!(b && start(v, slot, { loop: holdLoopOne(b) }) !== false)) held.forEach((k) => heldPlay.delete(k));
           continue;
         }
         let next = opt("playlists") && !voices[v].fading && !pending && !queued.has(v) && b && (b.type === "music" || b.type === "effect") && buttonPlaylist(b);

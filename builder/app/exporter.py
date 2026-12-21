@@ -112,8 +112,8 @@ def build_plan(build, color_names):
                     item["mode"] = b["mode"]
                 if isinstance(b.get("hold_loop"), bool):
                     item["hold_loop"] = b["hold_loop"]
-                if b.get("hold_repeat") is False:
-                    item["hold_repeat"] = False
+                if b.get("hold_same") is True:
+                    item["hold_same"] = True
                 for k in ("fade_in", "fade_out"):  # each only when set
                     if isinstance(b.get(k), bool):
                         item[k] = b[k]

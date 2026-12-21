@@ -663,7 +663,7 @@ class ButtonWinsTest(BoardCase):
         self.assertFalse(r["banks"][0]["1"]["hold"])
 
 class HoldRepeatTest(BoardCase):
-    """Hold to play: at the end of a sound while still held, again / next one, or stop."""
+    """Hold to play carries on while held: the same sound again, or the next one."""
 
     def test_one_sound_repeats_while_held(self):
         self.setup_json([effect(1, "a.mp3", mode="hold")])
@@ -681,19 +681,18 @@ class HoldRepeatTest(BoardCase):
         self.assertLess(b[0]["t"], 1.6)  # next one while still held
         self.assertEqual(len([p for p in r["played"] if p["t"] > 1.7]), 0)  # let go: no more
 
-    def test_hold_once_stops_at_end(self):
-        item = effect(1, "a.mp3", mode="hold", hold_repeat=False)
+    def test_hold_same_repeats_one_of_several(self):
+        item = effect(1, "a.mp3", mode="hold", hold_same=True)
         item["files"] = ["a.mp3", "b.mp3"]
         self.setup_json([item])
         r = self.run_board("0.1:1:hold", seconds=3)
         self.assertEqual(len(r["played"]), 1)
-        self.assertFalse(r["played"][0]["loop"])
+        self.assertTrue(r["played"][0]["loop"])
 
     def test_words(self):
-        self.sample("01 growl hold holdonce.mp3")
+        self.sample("01 growl hold holdsame.mp3")
         r = self.run_board("", seconds=0.2)
-        self.assertIs(r["banks"][0]["1"]["hold_repeat"], False)
-
+        self.assertIs(r["banks"][0]["1"]["hold_same"], True)
 
 
 if __name__ == "__main__":
