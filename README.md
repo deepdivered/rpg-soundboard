@@ -131,6 +131,16 @@ For stereo files (older CircuitPython), set **Channels** to **Stereo** in step 2
 
 If you want an intro with a swirling light effect, put **welcome.mp3** in the root directory. Any MP3 format works for this one. Press any button to skip it.
 
+### Changing a sound (easy way)
+
+Name each MP3 in **/samples** with its button number first, **01** to **32**. Button 01 is top left, then left to right, top row first (row 2 starts at 09).
+
+- To change a sound: delete the old file for that button and copy in the new one with the same number, like **05 dragon roar.mp3**.
+- To pick the button color: put a color name after the number, like **05 RED dragon roar.mp3**. Without one, effects are orange and music is purple. Colors are listed in **color_names.py**.
+- Music: put **bgm_** in the name, like **29 bgm_tavern-loop.mp3**. End it with **loop** to repeat it.
+
+The board restarts by itself when you copy files to it, so the new sound works right away. Once any file starts with a number, **soundboard.txt** is ignored. If no file does, the board uses **soundboard.txt** as below.
+
 ### Samples
 
 This project uses the file **soundboard.txt**. This file should be in the root directory of the NeoTrellis. The file defines what sound files are available, which button on the NeoTrellis is used and the chosen colour of that button. All audio files should be in the **/samples** folder.

@@ -3,6 +3,7 @@
 # Enhanced by Israel Perez
 # MP3 version: stereo, music ducking, safe handling of wrong-format files
 
+import os
 import time
 import gc
 import sys
@@ -13,6 +14,7 @@ import audiomp3
 import adafruit_fancyled.adafruit_fancyled as fancy
 import adafruit_trellism4
 
+import color_names
 from color_names import *  # pylint: disable=wildcard-import,unused-wildcard-import
 
 # ---------------------------------------------------------------------------
@@ -31,6 +33,8 @@ BRIGHTNESS = 0.1              # button light brightness
 PLAYING_COLOR = WHITE         # button color while its sound plays
 BAD_FILE_COLOR = RED          # bad files blink this color
 INTRO_SWIRL = [RED, GREEN, BLUE]  # colors for the welcome swirl
+EFFECT_COLOR = ORANGE         # button color for effects with no color in the name
+MUSIC_COLOR = PURPLE          # button color for music with no color in the name
 
 CHANNELS = 2                  # output is stereo: one channel per speaker
 # CircuitPython 10 and newer play mono MP3s on both speakers.
@@ -51,20 +55,67 @@ trellis.pixels.brightness = BRIGHTNESS
 # One stereo output for everything
 audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 
+# Which sound goes on which button
+#
+# Easy way: start each file name in /samples with its button number,
+# 01 to 32 (left to right, top row first). A color name after the
+# number is optional:  "05 RED cannon hit.mp3", "29 bgm_tavern-loop.mp3"
+# If no file starts with a number, soundboard.txt is used instead.
 # ---------------------------------------------------------------------------
-# Read soundboard.txt: one line per button, "file.mp3, COLOR" or "pass"
-# ---------------------------------------------------------------------------
-SAMPLES = []
-with open("soundboard.txt", "r") as layout:
-    for line in layout:
-        line = line.strip()
-        if not line or line.startswith("#"):
+def is_music(name):
+    return "bgm_" in name.lower()
+
+
+def numbered_samples():
+    """Buttons from file names that start with 01-32, or None if there are none."""
+    try:
+        names = sorted(os.listdir(SAMPLE_FOLDER))
+    except OSError:
+        return None
+    found = [None] * 32
+    any_found = False
+    for name in names:
+        if name.startswith(".") or not name.lower().endswith(".mp3"):
             continue
-        if line == "pass":
-            SAMPLES.append(None)
-        else:
-            name, color = line.split(",", 1)
-            SAMPLES.append((name.strip(), eval(color.strip())))  # pylint: disable=eval-used
+        if len(name) < 3 or not name[:2].isdigit():
+            continue
+        button = int(name[:2])
+        if not 1 <= button <= 32:
+            continue
+        if found[button - 1] is not None:
+            print("Two files for button %d, using %s" % (button, found[button - 1][0]))
+            continue
+        words = name[2:].replace("_", " ").replace("-", " ").split()
+        color = getattr(color_names, words[0].upper(), None) if words else None
+        if color is None or color == BLACK:
+            color = MUSIC_COLOR if is_music(name) else EFFECT_COLOR
+        found[button - 1] = (name, color)
+        any_found = True
+    return found if any_found else None
+
+
+def soundboard_txt_samples():
+    """Buttons from soundboard.txt: one line per button, "file.mp3, COLOR" or "pass"."""
+    samples = []
+    try:
+        with open("soundboard.txt", "r") as layout:
+            for line in layout:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line == "pass":
+                    samples.append(None)
+                else:
+                    name, color = line.split(",", 1)
+                    samples.append((name.strip(), eval(color.strip())))  # pylint: disable=eval-used
+    except OSError:
+        print("No numbered files in", SAMPLE_FOLDER, "and no soundboard.txt")
+    return samples
+
+
+SAMPLES = numbered_samples()
+if SAMPLES is None:
+    SAMPLES = soundboard_txt_samples()
 SAMPLES = SAMPLES[:32]
 
 # ---------------------------------------------------------------------------
@@ -198,9 +249,9 @@ def stop(voice):
         light(index, False)
 
 
-def pick_voice(index, is_music):
+def pick_voice(index, music):
     """Choose the voice for a press. Returns (voice, stop_only)."""
-    if is_music:
+    if music:
         return MUSIC_VOICE, playing.get(MUSIC_VOICE) == index
     for v in EFFECT_VOICE_LIST:      # same effect again: restart it
         if playing.get(v) == index:
@@ -224,8 +275,8 @@ while True:
             continue
 
         name = SAMPLES[index][0]
-        is_music = name.startswith("bgm_")
-        voice, stop_only = pick_voice(index, is_music)
+        music_file = is_music(name)
+        voice, stop_only = pick_voice(index, music_file)
         if voice in playing:
             stop(voice)
         if stop_only:
@@ -234,7 +285,7 @@ while True:
 
         try:
             decoder = load(voice, SAMPLE_FOLDER + name)
-            loop = is_music and name.rsplit(".", 1)[0].endswith("loop")
+            loop = music_file and name.rsplit(".", 1)[0].lower().endswith("loop")
             mixer.play(decoder, voice=voice, loop=loop)
         except OSError:
             continue  # file was removed
