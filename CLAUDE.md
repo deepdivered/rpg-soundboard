@@ -34,6 +34,7 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 
 ## soundboard.json (done Dec 2026)
 - code.py reads `soundboard.json` from the CIRCUITPY root (all on/off options, numbers, colors, every button per bank). Missing or broken: falls back to file names, then soundboard.txt. Format and keys: `builder/README.md`. Option switches in code.py: MUSIC_DIP, FADES, HOLD_TO_LOOP, HOLD_TO_PLAY, SHUFFLE, PLAYLISTS, WELCOME, SCENE_RANDOM, BLINK_BAD, USE_BANKS, IDLE_DIM (+ PULSE).
+- Added Dec 20 2026 (Ed): PLAY_MODE "layer" (default: any 3 sounds at once, oldest fades out) or "classic" (1 music + effects); WELCOME_SHOW and IDLE_SHOW light shows with SHOW_EFFECTS (swirl, rainbow, sparkle, wipe, breathe). Idle show runs only while nothing plays; a press stops it and plays the button. A press during the welcome only skips it. Per-button `fade` in soundboard.json (`fade` / `nofade` file-name words); effects never fade in. Spec: docs/superpowers/specs/2026-12-20-board-play-options-design.md
 - Keep `builder/app/boardspec.py` in step with the soundboard.json section of code.py.
 - `builder/tests/board_sim.py` runs code.py with stand-in board modules (reads real MP3 headers) and reports buttons and what played.
 
