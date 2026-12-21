@@ -6,10 +6,11 @@ name: soundboard-builder
 services:
   soundboard-builder:
     build: ./repo/builder
-    image: soundboard-builder:1.0.0
+    image: soundboard-builder:1.1.0
     container_name: soundboard-builder
     restart: unless-stopped
     user: "1000:1000"
+    group_add: ["100"]  # "users": lets new library folders keep the shared group (setgid)
     network_mode: bridge  # docker has no free subnets for a new network on hal9000
     ports:
       - "8810:8810"
@@ -17,10 +18,11 @@ services:
       TZ: America/Phoenix
       DATA_DIR: /data
       BOARD_DIR: /board
-      SOUND_ROOTS: "Sound folder=/data/sound-folder;Repo samples=/board/samples"
+      SOUND_ROOTS: "Sound folder=/data/sound-folder;Repo samples=/board/samples;Sound library=/library"
     volumes:
       - ./data:/data
       - "./repo/soundboard/NeoTrellis M4:/board:ro"
+      - "/path/to/your/sound/library:/library"
     mem_limit: 1g
 
   # Tailscale link (same pattern as the app-names sidecars; reuses their saved key file)

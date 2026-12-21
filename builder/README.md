@@ -8,24 +8,37 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
 ## Screens
 
 1. **Builds** – saved builds. Open, copy, rename, delete (moved to `data/trash`), download the zip.
-2. **Studio** – the 4 x 8 grid with a **▶ Play / ✎ Edit** switch at the top.
+2. **Studio** – the 4 x 8 grid with a **▶ Play / ✏️ Edit** switch at the top.
    - **Edit:** bank tabs (up to 3). Click a button to set its type (effect, music, scene, stop, volume
      up/down, push-to-duck, bank), label, color, volume, loop / hold, the fade tick box (**Fade in / out** on music,
      **Fade out when stopped** on effects, which always start at once), and its sounds.
      The fade tick box starts out matching the Fades option; untick it and that button starts and stops instantly. Sounds come from an
-     upload, from earlier uploads, or from a folder on the server. Several sounds on an effect = a random
+     upload, from earlier uploads, from a folder on the server, or **Find online** (see Find sounds). Several sounds on an effect = a random
      one each press; on music = a playlist. Drag a button onto another to swap them.
    - **Play:** the board in the browser, playing the converted sounds. Close to the board, not exact.
      It follows the play mode, per-button fades and both light shows. **Reset** powers the board off and on
      (welcome sound and welcome show; a press only skips them). **✨ Preview light show** starts the idle
      show now; a press stops it and plays that button. The idle show also starts by itself after the idle minutes.
-3. **Options** – **How sounds play** (play mode: layer or classic, and the Fades default), **Lights**
+3. **Find sounds** – search Tabletop Audio, Freesound, Internet Archive, YouTube and SoundCloud at once.
+   ▶ plays a sample (straight from the site, a YouTube player, or streamed through the server);
+   **Save** puts the sound in the sound library (`Setting / Type / subfolder`, picked under "Save to") as an MP3
+   named `<title> - <source>.mp3` and adds a line to that folder's `credits.txt`
+   (title, source, creator, license, page link, date). Saves over 300 MB or 3 hours are refused; one save runs
+   at a time. **Only free** shows CC0 / CC BY / CC BY-NC and Tabletop Audio (free for home games, credit them);
+   YouTube and SoundCloud rarely list a license, so they mostly show under **Show all** – check the
+   rights yourself before sharing anything. The same search is the **Find online** tab of the sound picker, with
+   **also use it here** to put the saved sound on the button.
+   - **Sources box:** Freesound needs a free API key: make an account at freesound.org, then
+     freesound.org/apiv2/apply, and paste the "Client secret/Api key" here. It is stored only on the server
+     (`data/settings.json`) and never shown again. **Update YouTube tool** gets the newest yt-dlp when
+     YouTube or SoundCloud stop working.
+4. **Options** – **How sounds play** (play mode: layer or classic, and the Fades default), **Lights**
    (welcome show, idle show and its minutes, which light effects to use, pulse, dim when idle, and a
    **Preview light show** button), an on/off switch for every other feature, all levels and timings, default colors, the welcome
    sound, the board's CircuitPython version (sets mono/stereo and libraries), and whether the zip includes the board program.
-4. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
+5. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
    with each label under its hole, and an optional 10 mm caps sheet (text only). Print at 100 %.
-5. **Export** – converts every sound to 22050 Hz 128 kbps MP3 (mono, or stereo for CircuitPython < 10)
+6. **Export** – converts every sound to 22050 Hz 128 kbps MP3 (mono, or stereo for CircuitPython < 10)
    and makes one zip: `soundboard.json`, `samples/…`, optional `welcome.mp3`, and (optional)
    `code.py`, `color_names.py`, `lib/`. Warns past the board's 8 MB. The **CircuitPython on your board**
    choice in Options (10-11, 8-9 or 7) sets mono or stereo and which `lib/` goes in the zip.
@@ -81,8 +94,11 @@ still mostly works without the json.
 ## Server layout (hal9000)
 
 `/portainer/Files/AppData/Config/soundboard-builder/`
-- `compose.yml` – the app container `soundboard-builder` (image `soundboard-builder:1.0.0`, built from
-  `repo/builder`) and the Tailscale sidecar `ts-soundboard` (reuses the app-names key file).
+- `compose.yml` – the app container `soundboard-builder` (image `soundboard-builder:1.1.0` with ffmpeg, yt-dlp and Deno, built from
+  `repo/builder`; `1.0.0-before-findonline` kept for undo). The sound library
+  `/srv/mergerfs/storage/storage/media/Library/rpg's/gm resources/sounds` is mounted read-write at `/library` (the app runs as uid 1000 with the extra group `users`, so new
+  folders keep the shared group)
+  ("Sound library" in the picker; Find sounds saves there) and the Tailscale sidecar `ts-soundboard` (reuses the app-names key file).
 - `repo/` – this git clone (branch `soundboard-fixes`). The board files are mounted read-only into the app.
 - `data/` – `builds/`, `library/` (uploads), `cache/` (converted MP3s), `exports/`, `trash/`,
   `sound-folder/` (drop your own sounds here to pick them in the app).

@@ -1,5 +1,8 @@
 # Soundboard builder: Flask app + ffmpeg. Pinned base image.
+# Deno: JavaScript runtime yt-dlp needs for YouTube. Pinned.
+FROM denoland/deno:bin-2.9.9 AS deno
 FROM python:3.13.18-slim
+COPY --from=deno /deno /usr/local/bin/deno
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*

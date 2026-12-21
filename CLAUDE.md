@@ -52,6 +52,7 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - **Label sizes (Adafruit spec, product 4021 / 3938):** keys 10 x 10 mm, 15 mm center-to-center (5 mm gaps), key grid 120 x 60 mm (two 60 x 60 mm 4x4 keypads; board 120 x 62 mm). Frame holes about 10.5 mm. Text in the 5 mm strips is tiny, so also offer 10 mm caps printable on clear sheets.
 - **Server:** its own new container with ffmpeg inside, on a free port, own data folder, opened by a Tailscale link like Ed's other apps. Back things up first. Don't touch protected containers (ubooquity-companion, Ubooquity, caddy). Follow Ed's hal9000 change recipe.
 - **Deferred:** icons on labels (text only first); sending files straight to the board (it plugs into Ed's laptop, so download the zip).
+- **Find sounds** (Dec 2026): `builder/app/online/` searches Tabletop Audio, Freesound (key in data/settings.json, never returned), Internet Archive, YouTube and SoundCloud (yt-dlp + Deno in the image) and saves into the sound library mounted at /library, with credits.txt. Tabletop Audio needs a tabletopaudio.com Referer. Spec: docs/superpowers/specs/2026-12-20-find-online-design.md.
 - Exports reuse one MP3 when the same sound is on two buttons (saves space); the file-name fallback then misses the second button. The export report says so.
 
 ## Not tested yet
