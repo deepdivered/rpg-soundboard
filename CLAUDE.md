@@ -1,0 +1,54 @@
+# RPG soundboard: notes for Claude
+
+Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 speakers via A1/A0) under CircuitPython. Ed is not a coder: explain in plain words, keep things editable without code where you can.
+
+## Where things are
+- `soundboard/NeoTrellis M4/code.py` — the board program (copied to the CIRCUITPY drive root).
+- `soundboard/NeoTrellis M4/color_names.py` — color names usable in file names.
+- `converter/make-board-ready.bat` — Windows drag-and-drop converter (needs ffmpeg: `winget install Gyan.FFmpeg`). Makes mono 22050 Hz 128 kbps MP3s in a `board-ready` folder next to the dropped files, same names. Stored with CRLF (`.gitattributes`: `*.bat -text`).
+- `README.md` — user guide for all of the below.
+- Work is on branch `soundboard-fixes`. `main` still has the old May 2023 code.
+
+## What code.py does now
+- One stereo AudioOut, one `audiomixer.Mixer` at 22050 Hz, 16-bit, 2 channels. Voice 0 = music, voices 1..EFFECT_VOICES (default 2) = effects. A scene can use all voices.
+- One `MP3Decoder` per voice, reused (`decoder.open()` on newer CircuitPython, `decoder.file =` on older).
+- Format rule: every MP3 must be 22050 Hz. Mono works on both speakers only on CircuitPython 10+ (stereo mixer accepts mono since 10.0; mono into AudioOut plays left only). Older versions need stereo. Wrong-format files blink red at boot and print to serial instead of crashing.
+- Optional `welcome.mp3` in the CIRCUITPY root plays with a light swirl at boot (any format; any press skips).
+- Settings block at the top ("SETTINGS YOU CAN CHANGE") with plain comments: MUSIC_LEVEL 0.5, EFFECT_LEVEL, DUCK_SHARE 0.4, MASTER_START 0.8, MASTER_STEP, TALK_SHARE 0.15, FADE_STEP, HOLD_TIME 0.6, RELEASE_FADE, EFFECT_VOICES, BRIGHTNESS, IDLE_MINUTES 10, IDLE_BRIGHTNESS, PULSE, default colors, BANK_COLORS, SAMPLE_FOLDER, SAMPLE_RATE.
+
+## Features and their file-name rules (files in /samples)
+- **Button number first:** `05 dragon roar.mp3` goes on button 5 (01-32, left to right, top row first). If no file starts with a number, `soundboard.txt` (old format) is used.
+- **Color:** any color word from color_names.py in the name (not BLACK/WHITE). Defaults: effect ORANGE, music PURPLE, scene GREEN, stop RED, volume TEAL, duck SKY.
+- **Music:** `bgm_` in the name. `loop` word or stem ending in loop = repeats. Music fades in, fades out on second press, crossfades on switch, dips to DUCK_SHARE under non-looping effects.
+- **Random variants:** several files with the same number; a different one each press.
+- **Playlist:** music button with several files and no `loop` plays them shuffled, one after another.
+- **Volume per button:** `vol80` word (0-100).
+- **Hold to loop:** hold an effect button HOLD_TIME, it loops (yellow); tap to stop. Effects beyond the free voices replace the oldest.
+- **Hold to play (opt-in):** `hold` word in an effect's name; plays/repeats only while held, fades on release. These skip hold-to-loop.
+- **Control buttons (text files, any extension but .mp3):** `NN stop.txt` fades everything out; `NN volup.txt` / `NN voldown.txt` master volume ±MASTER_STEP; `NN duck.txt` push-to-duck to TALK_SHARE while held; `NN bank.txt` cycles banks; `NN scene name.txt` scene.
+- **Scenes:** lines `file name, volume 0-100, loop | once | random 20-60`. Up to 1+EFFECT_VOICES steady sounds; `random a-b` lines replay every a-b seconds if a voice is free. Press: fade out everything, fade scene in. Press again / stop-all: fade out.
+- **Banks:** folders `/samples/bank1..bank3` with their own numbered files; files in `/samples` root show in every bank unless a bank overrides that number. Bank button color shows the bank. Playing sounds continue across a switch.
+- **Lights:** playing buttons pulse (PULSE); board dims after IDLE_MINUTES without presses.
+- **No battery light:** the Trellis M4 can't read a USB power bank's level. Don't fake one.
+
+## Next job: soundboard builder app on hal9000 (plan Ed approved to hand over)
+- **Board side:** code.py reads one `soundboard.json` (all on/off options + what each button does). If it's missing, fall back to file names, then soundboard.txt. Keep file names working.
+- **Every feature becomes an on/off option** in the app (dip, fades, hold to loop, pulse, dimming, banks, etc.).
+- **Six screens:**
+  1. Builds: saved builds list; open, copy, download.
+  2. Board: 4x8 grid; tap a button to set sound (upload or pick from a server folder), type (effect, music, scene, stop, volume, duck, bank), color, volume, label.
+  3. Options: on/off switches for every feature.
+  4. Simulator: on-screen board that plays the sounds in the browser (close to the board, not exact).
+  5. Labels: true-size print page with a cut-out frame that sits on the board.
+  6. Export: one zip of converted MP3s + soundboard.json to unzip onto CIRCUITPY; a meter warns past the board's 8 MB.
+- **Label sizes (Adafruit spec, product 4021 / 3938):** keys 10 x 10 mm, 15 mm center-to-center (5 mm gaps), key grid 120 x 60 mm (two 60 x 60 mm 4x4 keypads; board 120 x 62 mm). Frame holes about 10.5 mm. Text in the 5 mm strips is tiny, so also offer 10 mm caps printable on clear sheets.
+- **Server:** its own new container with ffmpeg inside, on a free port, own data folder, opened by a Tailscale link like Ed's other apps. Back things up first. Don't touch protected containers (ubooquity-companion, Ubooquity, caddy). Follow Ed's hal9000 change recipe.
+- **Deferred:** icons on labels (text only first); sending files straight to the board (it plugs into Ed's laptop, so download the zip).
+
+## Not tested yet
+All code.py logic was tested only with stand-in (fake) board modules in Python, never on the real NeoTrellis M4. Watch for: stutter with 3 MP3 voices (set EFFECT_VOICES = 1), memory, `MixerVoice.loop` setter on Ed's CircuitPython version (code falls back to restarting the sound as a loop), and the .bat on real Windows.
+
+## Open items
+- `soundboard-fixes` is not merged into `main` yet; ask Ed before merging.
+- `welcome.mp3`: code looks for it in the CIRCUITPY root. The repo only has `welcome.wav`, so there's no intro until Ed adds a welcome.mp3 there.
+- Ed's CircuitPython version is unknown (see boot_out.txt); mono needs 10+.
