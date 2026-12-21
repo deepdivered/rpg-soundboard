@@ -51,6 +51,13 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
    `code.py`, `color_names.py`, `lib/`. Warns past the board's 8 MB. The **CircuitPython on your board**
    choice in Options (10-11, 8-9 or 7) sets mono or stereo and which `lib/` goes in the zip.
 
+## Install it as an app
+
+On your phone, open the https link (https://soundboard.tailf9328.ts.net) in Brave or Chrome, open the menu
+(⋮) and pick **Install app** or **Add to Home screen**. It then opens full screen with its own icon,
+like any app. It needs the https link: the LAN http address can't be installed. The app still needs
+hal9000 to work; offline it only shows the page.
+
 ## soundboard.json
 
 `code.py` reads it from the CIRCUITPY root. If it's missing or broken the board falls back to the

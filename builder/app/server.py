@@ -179,6 +179,20 @@ def index():
     return send_from_directory(os.path.join(HERE, "static"), "index.html")
 
 
+@app.get("/manifest.webmanifest")
+def manifest():
+    return send_from_directory(os.path.join(HERE, "static"), "manifest.webmanifest",
+                               mimetype="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    # served from the root so it covers the whole app; never cached, so updates reach phones
+    res = send_from_directory(os.path.join(HERE, "static"), "sw.js", mimetype="text/javascript", max_age=0)
+    res.headers["Cache-Control"] = "no-cache"
+    return res
+
+
 @app.get("/static/<path:name>")
 def static_files(name):
     return send_from_directory(os.path.join(HERE, "static"), name)

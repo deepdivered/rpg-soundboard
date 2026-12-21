@@ -1650,3 +1650,8 @@ window.addEventListener("beforeunload", (e) => { if (saveTimer) { saveNow(); e.p
   setTabsEnabled();
   showTab(tab === "find" ? "find" : "builds");
 })();
+
+// installable app: register the service worker (works on https and on localhost only)
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
+}
