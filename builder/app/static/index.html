@@ -53,7 +53,11 @@
   <section id="tab-options" class="tab">
     <h2>Options</h2>
     <div class="cols">
-      <div><h3>Features (on / off)</h3><div id="optSwitches"></div></div>
+      <div>
+        <h3>How sounds play</h3><div id="optPlay"></div>
+        <h3>Lights</h3><div id="optLights"></div>
+        <h3>Other features (on / off)</h3><div id="optSwitches"></div>
+      </div>
       <div><h3>Levels and timing</h3><div id="optSettings"></div></div>
       <div>
         <h3>Default colors</h3><div id="optColors"></div>
@@ -77,8 +81,11 @@
         <div id="simNow" class="simnow"></div>
         <div id="simDiag" class="hint"></div>
         <button id="simReset">Reset (power off and on)</button>
+        <button id="simShow">✨ Preview light show</button>
         <p class="hint">Click or tap buttons like on the board. Hold an effect to loop it; hold-to-play and
-          push-to-duck work while you hold. It plays the converted (board-format) sounds, so it's close to the
+          push-to-duck work while you hold.
+          Reset plays the power-on welcome (sound and light show); any press only skips it, like on the board.
+          "Preview light show" starts the idle show now; a press stops it and plays that button. It plays the converted (board-format) sounds, so it's close to the
           board but not exact (timing and loudness differ a little).</p>
       </div>
     </div>

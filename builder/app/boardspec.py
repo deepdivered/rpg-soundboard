@@ -14,7 +14,9 @@ OPTIONS = [
     ("music_dip", "Music dips under effects",
      "Music drops to the dip level while a one-shot effect plays.", True),
     ("fades", "Fades",
-     "Music and scenes fade in and out and crossfade. Off = start and stop at once.", True),
+     "Sounds fade in and out and crossfade. This is the default for every button; "
+     "each effect or music button can switch it off or on for itself. "
+     "Off = start and stop at once.", True),
     ("hold_to_loop", "Hold to loop",
      "Hold an effect button for the hold time and it loops (yellow). Tap to stop.", True),
     ("hold_to_play", "Hold to play",
@@ -30,7 +32,32 @@ OPTIONS = [
     ("pulse", "Pulsing lights", "Playing buttons gently pulse.", True),
     ("idle_dim", "Dim when idle", "Lights dim after the idle time with no presses.", True),
     ("welcome", "Welcome sound", "Play welcome.mp3 with a light swirl at power-on.", True),
+    ("welcome_show", "Welcome light show",
+     "At power-on the lights cycle through the chosen effects while the welcome sound "
+     "plays (about 5 seconds without one). Any press skips it.", True),
+    ("idle_show", "Idle light show",
+     "After the idle minutes with no presses, and only while nothing plays, the lights "
+     "cycle through the chosen effects. A press stops it and does what the button does. "
+     "Replaces dimming.", True),
     ("blink_bad", "Blink bad files", "Buttons whose files can't play blink red.", True),
+]
+
+# Choices: (key, label, help, default, [(value, label), ...]). Stored in "options".
+CHOICES = [
+    ("play_mode", "How sounds play",
+     "What happens when you press a sound while others play. Scenes always replace "
+     "everything.", "layer",
+     [("layer", "Layer: every button plays on top, up to 3 sounds at once. "
+                "When all 3 are busy, the oldest fades out."),
+      ("classic", "Classic: one music at a time (a new one crossfades), "
+                  "effects play on top of it.")]),
+]
+PLAY_MODES = [v for v, _ in CHOICES[0][4]]
+
+# Light show effects: (key, label). All on by default. Stored as options.show_effects.
+SHOW_EFFECTS = [
+    ("swirl", "Swirl"), ("rainbow", "Rainbow"), ("sparkle", "Sparkle"),
+    ("wipe", "Color wipe"), ("breathe", "Breathe"),
 ]
 
 # Numbers: (key, label, help, default, min, max, step)
@@ -49,7 +76,8 @@ SETTINGS = [
      0.05, 0.005, 1, 0.005),
     ("effect_voices", "Effects at once", "1-3. Set 1 if playback stutters.", 2, 1, 3, 1),
     ("brightness", "Brightness", "0.05 dim to 0.3 bright.", 0.1, 0.01, 1, 0.01),
-    ("idle_minutes", "Idle minutes", "Minutes before the lights dim.", 10, 1, 120, 1),
+    ("idle_minutes", "Idle minutes",
+     "Minutes with no presses before the idle light show (or dimming).", 10, 1, 120, 1),
     ("idle_brightness", "Idle brightness", "Brightness while dimmed.", 0.02, 0, 1, 0.01),
 ]
 
@@ -115,7 +143,9 @@ def default_build(name):
     return {
         "format": FORMAT,
         "name": name,
-        "options": {k: d for k, _, _, d in OPTIONS},
+        "options": dict({k: d for k, _, _, d in OPTIONS},
+                        show_effects=[k for k, _ in SHOW_EFFECTS],
+                        **{k: d for k, _, _, d, _ in CHOICES}),
         "settings": {k: d for k, _, _, d, *_ in SETTINGS},
         "colors": dict({k: d for k, _, d in COLORS}, bank=list(BANK_COLORS),
                        intro_swirl=list(INTRO_SWIRL)),
@@ -128,6 +158,10 @@ def default_build(name):
 def spec(color_names):
     return {
         "options": [dict(key=k, label=l, help=h, default=d) for k, l, h, d in OPTIONS],
+        "choices": [dict(key=k, label=l, help=h, default=d,
+                         values=[dict(key=v, label=vl) for v, vl in vals])
+                    for k, l, h, d, vals in CHOICES],
+        "show_effects": [dict(key=k, label=l) for k, l in SHOW_EFFECTS],
         "settings": [dict(key=k, label=l, help=h, default=d, min=a, max=b, step=s)
                      for k, l, h, d, a, b, s in SETTINGS],
         "colors": [dict(key=k, label=l, default=d) for k, l, d in COLORS],

@@ -10,11 +10,17 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
 1. **Builds** – saved builds. Open, copy, rename, delete (moved to `data/trash`), download the zip.
 2. **Studio** – the 4 x 8 grid with a **▶ Play / ✎ Edit** switch at the top.
    - **Edit:** bank tabs (up to 3). Click a button to set its type (effect, music, scene, stop, volume
-     up/down, push-to-duck, bank), label, color, volume, loop / hold, and its sounds. Sounds come from an
+     up/down, push-to-duck, bank), label, color, volume, loop / hold, **Fade in / out**, and its sounds.
+     The fade tick box starts out matching the Fades option; untick it and that button starts and stops instantly. Sounds come from an
      upload, from earlier uploads, or from a folder on the server. Several sounds on an effect = a random
      one each press; on music = a playlist. Drag a button onto another to swap them.
    - **Play:** the board in the browser, playing the converted sounds. Close to the board, not exact.
-3. **Options** – an on/off switch for every feature, all levels and timings, default colors, the welcome
+     It follows the play mode, per-button fades and both light shows. **Reset** powers the board off and on
+     (welcome sound and welcome show; a press only skips them). **✨ Preview light show** starts the idle
+     show now; a press stops it and plays that button. The idle show also starts by itself after the idle minutes.
+3. **Options** – **How sounds play** (play mode: layer or classic, and the Fades default), **Lights**
+   (welcome show, idle show and its minutes, which light effects to use, pulse, dim when idle, and a
+   **Preview light show** button), an on/off switch for every other feature, all levels and timings, default colors, the welcome
    sound, the board's CircuitPython version (sets mono/stereo and libraries), and whether the zip includes the board program.
 4. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
    with each label under its hole, and an optional 10 mm caps sheet (text only). Print at 100 %.
@@ -34,7 +40,9 @@ still mostly works without the json.
  "format": 1, "name": "Game night",
  "options":  {"music_dip": true, "fades": true, "hold_to_loop": true, "hold_to_play": true,
               "shuffle": true, "playlists": true, "scene_random": true, "banks": true,
-              "pulse": true, "idle_dim": true, "welcome": true, "blink_bad": true},
+              "pulse": true, "idle_dim": true, "welcome": true, "blink_bad": true,
+              "welcome_show": true, "idle_show": true, "play_mode": "layer",
+              "show_effects": ["swirl", "rainbow", "sparkle", "wipe", "breathe"]},
  "settings": {"music_level": 0.5, "effect_level": 1.0, "duck_share": 0.4, "master_start": 0.8,
               "master_step": 0.1, "talk_share": 0.15, "fade_step": 0.01, "hold_time": 0.6,
               "release_fade": 0.05, "effect_voices": 2, "brightness": 0.1, "idle_minutes": 10,
@@ -46,7 +54,8 @@ still mostly works without the json.
   {"buttons": [
     {"button": 1, "type": "effect", "label": "Dragon", "color": "RED", "volume": 80, "hold": false,
      "files": ["01 dragon vol80 RED.mp3"]},
-    {"button": 9, "type": "music", "label": "Tavern", "loop": true, "files": ["09 bgm_tavern loop.mp3"]},
+    {"button": 9, "type": "music", "label": "Tavern", "loop": true, "fade": false,
+     "files": ["09 bgm_tavern loop nofade.mp3"]},
     {"button": 17, "type": "scene", "label": "Storm", "color": "#123456", "sounds": [
       {"file": "rain.mp3", "volume": 40, "mode": "loop"},
       {"file": "thunder.mp3", "volume": 90, "mode": "random", "min": 20, "max": 60}]},
@@ -59,6 +68,14 @@ still mostly works without the json.
 - File paths are inside `/samples` (with several banks the app uses `bank1/`, `bank2/`, `bank3/`).
 - Colors: a name from `color_names.py` or `#rrggbb`. Missing values use the defaults in `code.py`.
 - Types: `effect`, `music`, `scene`, `stop`, `volup`, `voldown`, `duck`, `bank`.
+- `play_mode`: `"layer"` (default: every button plays on top, up to 1 + `effect_voices` sounds, the
+  oldest fades out quickly to make room) or `"classic"` (one music voice that crossfades, effects on top).
+- `fade` on an effect or music button: `true` / `false`. Written only when the button differs from the
+  `fades` option; missing = follow `fades`. File-name fallback: the words `nofade` / `fade`.
+- `welcome_show`: light show at power-on while `welcome.mp3` plays (about 5 s without it); a press only
+  skips it. `idle_show`: light show after `idle_minutes` with no presses while nothing plays; a press
+  stops it and does its job; replaces `idle_dim`. `show_effects`: which of `swirl`, `rainbow`, `sparkle`,
+  `wipe`, `breathe` the shows use (about 8 s each); unknown names are ignored, none = `swirl`.
 
 ## Server layout (hal9000)
 
@@ -77,3 +94,9 @@ Update after a `git pull`: `sudo docker compose -f compose.yml up -d --build sou
 reports which setup it used, every button, and what played:
 
     python3 builder/tests/board_sim.py <unzipped export folder> --cp 10 --press "2:1,3:9,5:17:hold"
+
+The report also lists when each voice stopped, the level each sound started at, and every message the
+board printed with its time ("Light show on" / "off"). `--welcome-seconds` sets how long a fake
+welcome.mp3 plays. `tests/test_board_play_modes.py` uses it for play modes, fades, light shows and
+the welcome skip; `tests/test_board_options_export.py` checks boardspec and the exporter.
+Run everything with `cd builder && python3 -m unittest discover -s tests -p 'test_*.py'`.

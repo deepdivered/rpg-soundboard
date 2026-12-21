@@ -302,6 +302,15 @@ function renderEditor() {
     c.onchange = () => set((x) => { x.loop = c.checked; });
     ed.append(h("div", { class: "field" }, h("label", {}, c, " Loop (repeat). Without loop, several sounds play as a playlist.")));
   }
+  if (SOUND_TYPES.includes(b.type)) {
+    // per-button fade: left out (follows Options) unless it differs from the Fades option
+    const def = build.options.fades !== false;
+    const c = h("input", { type: "checkbox", checked: typeof b.fade === "boolean" ? b.fade : def });
+    c.onchange = () => set((x) => { if (c.checked === def) delete x.fade; else x.fade = c.checked; });
+    ed.append(h("div", { class: "field" }, h("label", {}, c, " Fade in / out"),
+      h("div", { class: "small" }, (b.type === "music" ? "Ticked: fades in and out. " : "Ticked: fades out when stopped or replaced (effects always start at once). ")
+        + `Unticked: starts and stops instantly. Options default: ${def ? "on" : "off"}.`)));
+  }
   if (b.type === "effect") {
     const c = h("input", { type: "checkbox", checked: !!b.hold });
     c.onchange = () => set((x) => { x.hold = c.checked; });
@@ -439,26 +448,78 @@ async function renderFolder(root, path) {
 }
 
 // ------------------------------------------------------------------ 3. options
+// options shown in their own sections (the rest go under "Other features")
+const PLAY_OPTS = ["fades"], LIGHT_OPTS = ["welcome_show", "idle_show", "pulse", "idle_dim"];
+function playMode() { return build.options.play_mode === "classic" ? "classic" : "layer"; }
+function showEffects() {
+  const all = SPEC.show_effects.map((e) => e.key), chosen = build.options.show_effects;
+  return Array.isArray(chosen) ? all.filter((k) => chosen.includes(k)) : all;
+}
+function optSwitch(key) {
+  const o = SPEC.options.find((x) => x.key === key);
+  const c = h("input", { type: "checkbox", checked: build.options[o.key] ?? o.default });
+  c.onchange = () => { build.options[o.key] = c.checked; markDirty(); };
+  return h("label", { class: "opt" }, c, h("div", {}, h("div", { class: "t" }, o.label), h("div", { class: "h" }, o.help)));
+}
+function settingInput(s) {
+  const inp = h("input", { type: "number", min: s.min, max: s.max, step: s.step, value: build.settings[s.key] ?? s.default });
+  inp.onchange = () => {
+    let v = parseFloat(inp.value);
+    if (isNaN(v)) v = s.default;
+    v = Math.max(s.min, Math.min(s.max, v));
+    if (s.step >= 1) v = Math.round(v);
+    inp.value = v; build.settings[s.key] = v; markDirty();
+  };
+  return h("div", { class: "setting" }, h("label", {}, s.label), inp, h("div", { class: "h" }, s.help + ` (default ${s.default})`));
+}
 function renderOptions() {
+  // How sounds play: the play mode choice and the default for fades
+  const pl = $("#optPlay");
+  pl.innerHTML = "";
+  for (const ch of SPEC.choices) {
+    const now = build.options[ch.key] ?? ch.default;
+    pl.append(h("div", { class: "h small" }, ch.help));
+    for (const v of ch.values) {
+      const r = h("input", { type: "radio", name: "opt-" + ch.key, value: v.key, checked: now === v.key });
+      r.onchange = () => { if (r.checked) { build.options[ch.key] = v.key; markDirty(); } };
+      pl.append(h("label", { class: "opt" }, r, h("div", {}, h("div", { class: "t" }, v.label.split(":")[0]), h("div", { class: "h" }, v.label.split(":").slice(1).join(":").trim()))));
+    }
+  }
+  PLAY_OPTS.forEach((k) => pl.append(optSwitch(k)));
+  pl.append(h("p", { class: "hint" }, "Each effect or music button has its own \"Fade in / out\" tick box (Studio, Edit). It starts out matching Fades here."));
+  // Lights: welcome and idle shows, which effects they use, pulse and dimming
+  const li = $("#optLights");
+  li.innerHTML = "";
+  li.append(optSwitch("welcome_show"), optSwitch("idle_show"));
+  li.append(settingInput(SPEC.settings.find((x) => x.key === "idle_minutes")));
+  const fx = h("div", { class: "swatches" });
+  const chosen = showEffects();
+  for (const e of SPEC.show_effects) {
+    const c = h("input", { type: "checkbox", checked: chosen.includes(e.key) });
+    c.onchange = () => {
+      const now = showEffects().filter((k) => k !== e.key);
+      if (c.checked) now.push(e.key);
+      build.options.show_effects = SPEC.show_effects.map((x) => x.key).filter((k) => now.includes(k));
+      markDirty(); renderOptions();
+    };
+    fx.append(h("label", { class: "small", style: "margin-right:10px" }, c, " " + e.label));
+  }
+  li.append(h("div", { class: "field" }, h("label", {}, "Light show effects (about 8 seconds each, in this order)"), fx,
+    chosen.length ? null : h("div", { class: "warn small" }, "None ticked: the board uses Swirl."),
+    h("button", { onclick: () => { showTab("sim"); Sim.previewShow(); } }, "✨ Preview light show")));
+  li.append(optSwitch("pulse"), optSwitch("idle_dim"));
+  li.append(h("p", { class: "hint" }, "When the idle light show is on, it replaces dimming."));
   const sw = $("#optSwitches");
   sw.innerHTML = "";
   for (const o of SPEC.options) {
-    const c = h("input", { type: "checkbox", checked: build.options[o.key] ?? o.default });
-    c.onchange = () => { build.options[o.key] = c.checked; markDirty(); };
-    sw.append(h("label", { class: "opt" }, c, h("div", {}, h("div", { class: "t" }, o.label), h("div", { class: "h" }, o.help))));
+    if (PLAY_OPTS.includes(o.key) || LIGHT_OPTS.includes(o.key)) continue;
+    sw.append(optSwitch(o.key));
   }
   const st = $("#optSettings");
   st.innerHTML = "";
   for (const s of SPEC.settings) {
-    const inp = h("input", { type: "number", min: s.min, max: s.max, step: s.step, value: build.settings[s.key] ?? s.default });
-    inp.onchange = () => {
-      let v = parseFloat(inp.value);
-      if (isNaN(v)) v = s.default;
-      v = Math.max(s.min, Math.min(s.max, v));
-      if (s.step >= 1) v = Math.round(v);
-      inp.value = v; build.settings[s.key] = v; markDirty();
-    };
-    st.append(h("div", { class: "setting" }, h("label", {}, s.label), inp, h("div", { class: "h" }, s.help + ` (default ${s.default})`)));
+    if (s.key === "idle_minutes") continue; // under Lights
+    st.append(settingInput(s));
   }
   st.append(h("button", { onclick: () => { if (!confirm("Put every level and timing back to the default?")) return; SPEC.settings.forEach((s) => (build.settings[s.key] = s.default)); markDirty(); renderOptions(); } }, "Reset to defaults"));
   const co = $("#optColors");
@@ -510,6 +571,8 @@ const Sim = (() => {
   let cur = 0, master = 0.8, talk = 1, pending = null, sceneOn = null, extras = [];
   let started = [], holds = new Map(), heldPlay = new Map(), pressed = new Set(), lastFile = new Map();
   let timer = null, keys = [], lastPress = 0, dimmed = false;
+  const queued = new Map(); // layer mode: voice -> [key, slot] waiting for the oldest to fade out
+  let lastBusy = 0, show = null, welcomeNode = null; // show: {kind: "welcome"|"idle", began, sound, effects}
   // what the page can see about sound problems, shown under the grid
   const diag = { failed: [], tap: "", result: "" };
   function preload() {
@@ -519,9 +582,10 @@ const Sim = (() => {
   const S = (k) => {
     let v = build.settings[k];
     if (k === "duck_share" && !opt("music_dip")) return 1;
-    if ((k === "fade_step" || k === "release_fade") && !opt("fades")) return 1;
     return v;
   };
+  const layer = () => playMode() === "layer";
+  const buttonFades = (b) => (typeof b.fade === "boolean" ? b.fade : opt("fades"));
   const banks = () => (opt("banks") ? build.banks : build.banks.slice(0, 1));
   const B = (slot) => { const b = (banks()[slot[0]] || {}).buttons?.[String(slot[1])]; return b && b.type ? b : null; };
   const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
@@ -540,6 +604,7 @@ const Sim = (() => {
   async function open() {
     if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); masterNode = ctx.createGain(); masterNode.connect(ctx.destination); }
     if (ctx.state === "suspended") ctx.resume();
+    lastPress = performance.now() / 1000; // the idle timer starts when Play opens
     drawBoard();
     const all = new Set();
     banks().forEach((bk) => Object.values(bk.buttons).forEach((b) => { if (!b) return; filesOf(b).forEach((s) => all.add(s)); (b.scene || []).forEach((s) => all.add(s.src)); }));
@@ -552,6 +617,7 @@ const Sim = (() => {
   }
   function reset() {
     stopAll(true);
+    endShow();
     cur = 0; pending = null; sceneOn = null; extras = []; lastFile.clear();
     master = build ? build.settings.master_start : 0.8;
     lastPress = performance.now() / 1000;
@@ -562,7 +628,7 @@ const Sim = (() => {
     if (voices.length === n) return;
     stopAll(true);
     VOICES = n; EFFECTS = [...Array(n - 1).keys()].map((i) => i + 1);
-    voices = [...Array(n)].map(() => ({ node: null, gain: null, slot: null, loop: false, now: 0, want: 0, fading: false, fast: false, ended: false }));
+    voices = [...Array(n)].map(() => ({ node: null, gain: null, slot: null, loop: false, now: 0, want: 0, fading: false, fast: false, ended: false, noFade: false }));
   }
   function pickFile(slot) {
     const files = filesOf(B(slot)); const key = slot.join(":"); const last = lastFile.get(key);
@@ -572,8 +638,10 @@ const Sim = (() => {
     lastFile.set(key, p);
     return p;
   }
-  function start(v, slot, { loop = null, src = null, level = null, fadeIn = false } = {}) {
+  function start(v, slot, { loop = null, src = null, level = null, fadeIn = false, fade = null } = {}) {
     const b = B(slot);
+    if (fade == null) fade = buttonFades(b);
+    if (!fade) fadeIn = false;
     if (!src) src = pickFile(slot);
     if (loop == null) loop = !!b.loop;
     if (level == null) level = b.volume != null ? b.volume / 100 : b.type === "music" ? build.settings.music_level : build.settings.effect_level;
@@ -583,33 +651,137 @@ const Sim = (() => {
     const vo = voices[v];
     vo.node = ctx.createBufferSource(); vo.node.buffer = buf; vo.node.loop = loop;
     vo.gain = ctx.createGain(); vo.node.connect(vo.gain).connect(masterNode);
-    vo.now = fadeIn ? 0 : level; vo.want = level; vo.loop = loop; vo.slot = slot; vo.fading = false; vo.fast = false; vo.ended = false;
+    vo.now = fadeIn ? 0 : level; vo.want = level; vo.loop = loop; vo.slot = slot; vo.fading = false; vo.fast = false; vo.ended = false; vo.noFade = !fade;
     vo.gain.gain.value = vo.now * master * talk;
     const me = vo.node; me.onended = () => { if (vo.node === me) vo.ended = true; };
     vo.node.start();
     diag.result = "playing";
-    if (v !== 0) { started = started.filter((x) => x !== v); started.push(v); }
+    if (v !== 0 || layer()) { started = started.filter((x) => x !== v); started.push(v); }
     return true;
   }
   function stopVoice(v, redraw = true) {
     const vo = voices[v];
     if (vo.node) { try { vo.node.onended = null; vo.node.stop(); } catch (e) { /* already stopped */ } vo.node.disconnect(); }
-    vo.node = null; vo.slot = null; vo.loop = false; vo.fading = false; vo.fast = false; vo.ended = false;
+    vo.node = null; vo.slot = null; vo.loop = false; vo.fading = false; vo.fast = false; vo.ended = false; vo.noFade = false;
     started = started.filter((x) => x !== v);
   }
   const playing = (v) => voices[v] && voices[v].slot;
   const busy = () => voices.map((_, i) => i).filter((i) => playing(i));
-  function fadeOut(list) { list.forEach((v) => { if (playing(v)) voices[v].fading = true; }); }
+  function fadeOut(list) { list.forEach((v) => { if (!playing(v)) return; if (voices[v].noFade) stopVoice(v); else voices[v].fading = true; }); }
   function stopAll(hard) {
-    pending = null; sceneOn = null; extras = [];
+    pending = null; sceneOn = null; extras = []; queued.clear();
     if (hard) voices.forEach((_, i) => stopVoice(i)); else fadeOut(busy());
   }
+  // ---- layer mode (like press_layer on the board)
+  const freeVoice = (list) => list.find((v) => !playing(v) && !queued.has(v));
+  function makeRoom(key, slot) {
+    const c = started.filter((v) => !queued.has(v));
+    const v = c.length ? c[0] : started.length ? started[0] : 0;
+    for (const [k, x] of [...holds]) if (x[0] === v) holds.delete(k);
+    for (const [k, x] of [...heldPlay]) if (x === v) heldPlay.delete(k);
+    if (voices[v].noFade || !playing(v)) { stopVoice(v); queued.delete(v); return v; }
+    voices[v].fading = true; voices[v].fast = true; queued.set(v, [key, slot]);
+    diag.result = "oldest sound fading out to make room";
+    return null;
+  }
+  function begin(v, key, slot) {
+    const b = B(slot);
+    if (b.type === "music") start(v, slot, { fadeIn: true });
+    else if (b.hold && opt("hold_to_play")) { if (pressed.has(key) && start(v, slot, { loop: true })) heldPlay.set(key, v); }
+    else if (start(v, slot, { loop: false }) && opt("hold_to_loop")) holds.set(key, [v, slot, performance.now() / 1000]);
+  }
+  function pressLayer(key, slot, b) {
+    for (const [v, q] of queued) if (same(q[1], slot)) { queued.delete(v); return; }
+    const on = busy().filter((v) => same(voices[v].slot, slot) && !voices[v].fading);
+    let voice;
+    if (on.length) {
+      const v = on[0];
+      if (b.type === "music") { fadeOut([v]); return; }
+      if (voices[v].loop && !(b.hold && opt("hold_to_play"))) { stopVoice(v); return; }
+      stopVoice(v); voice = v;
+    } else {
+      voice = freeVoice(voices.map((_, i) => i));
+      if (voice == null) { voice = makeRoom(key, slot); if (voice == null) return; }
+    }
+    begin(voice, key, slot);
+  }
+  function startQueued() {
+    for (const [v, [key, slot]] of [...queued]) if (!playing(v)) { queued.delete(v); if (B(slot)) begin(v, key, slot); }
+  }
+
+  // ---- light shows (same effects as show_frame on the board)
+  const RAINBOW = ["RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "PINK"];
+  const sparks = new Array(32).fill(0), sparkCol = new Array(32).fill(0);
+  let sparkStep = -1;
+  const rgbOf = (c) => { const n = parseInt(colorHex(c).slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  function lookup(list, pos) {
+    pos = ((pos % 1) + 1) % 1;
+    const f = pos * list.length, i = Math.floor(f), t = f - i;
+    const a = list[i % list.length], b = list[(i + 1) % list.length];
+    return a.map((x, k) => x + (b[k] - x) * t);
+  }
+  function showColors(t, effects) {
+    const name = effects[Math.floor(t / 8) % effects.length];
+    const colors = (build.colors.intro_swirl || ["RED", "GREEN", "BLUE"]).map(rgbOf);
+    const step = Math.floor(t / 0.05);
+    const out = [];
+    if (name === "sparkle" && step !== sparkStep) {
+      sparkStep = step;
+      for (let j = 0; j < 2; j++) { const i = Math.floor(Math.random() * 32); sparks[i] = 1; sparkCol[i] = Math.floor(Math.random() * colors.length); }
+      for (let i = 0; i < 32; i++) sparks[i] *= 0.8;
+    }
+    for (let i = 0; i < 32; i++) {
+      const x = i % 8, y = Math.floor(i / 8);
+      if (name === "swirl") out.push(lookup(colors, ((step + i) % 32) / 32));
+      else if (name === "rainbow") out.push(lookup(RAINBOW.map(rgbOf), (x + y) / 12 + t * 0.25));
+      else if (name === "sparkle") out.push(colors[sparkCol[i] % colors.length].map((c) => c * sparks[i]));
+      else if (name === "wipe") {
+        const column = Math.floor(step / 2) % 8, sweep = Math.floor(step / 16), n = colors.length;
+        out.push(x <= column ? colors[sweep % n] : colors[(((sweep - 1) % n) + n) % n]);
+      } else {
+        const share = 0.05 + 0.95 * (0.5 - 0.5 * Math.cos(t * 2));
+        out.push(colors[Math.floor(t / Math.PI) % colors.length].map((c) => c * share));
+      }
+    }
+    return out;
+  }
+  function endShow() {
+    if (welcomeNode) { try { welcomeNode.onended = null; welcomeNode.stop(); } catch (e) { /* done */ } welcomeNode.disconnect(); welcomeNode = null; }
+    show = null;
+  }
+  // Power-on: the welcome sound with the light show (or the plain swirl). Any press only skips it.
+  async function powerOn() {
+    if (!build) return;
+    const sound = opt("welcome") && build.welcome && build.welcome.src;
+    if (!opt("welcome_show") && !sound) return;
+    let buf = null;
+    if (sound) buf = await load(build.welcome.src);
+    const now = performance.now() / 1000;
+    show = { kind: "welcome", began: now, sound: !!buf, effects: opt("welcome_show") ? showEffects() : ["swirl"] };
+    if (!opt("welcome_show") && !buf) { show = null; return; }
+    if (buf) {
+      welcomeNode = ctx.createBufferSource(); welcomeNode.buffer = buf;
+      const g = ctx.createGain(); g.gain.value = 1; welcomeNode.connect(g).connect(masterNode);
+      const me = welcomeNode; me.onended = () => { if (welcomeNode === me && show && show.kind === "welcome") show.ended = true; };
+      welcomeNode.start();
+    }
+    if (!timer) timer = setInterval(tick, 10);
+  }
+  function previewShow() {
+    if (!build) return;
+    stopAll(true); endShow();
+    show = { kind: "idle", began: performance.now() / 1000, effects: showEffects() };
+    if (!timer) timer = setInterval(tick, 10);
+  }
+
   function press(n, down) {
     if (!build) return;
     const key = n;
     if (!down) { pressed.delete(key); return; }
+    if (show && show.kind === "welcome") { endShow(); diag.result = "skipped the welcome"; return; } // only skips the intro
     pressed.add(key);
     lastPress = performance.now() / 1000; dimmed = false;
+    if (show) endShow(); // a press ends the idle show, then does its job
     setupVoices();
     const slot = [cur, n]; const b = B(slot);
     if (!b) return;
@@ -620,7 +792,10 @@ const Sim = (() => {
     else if (b.type === "scene") {
       if (pending && pending[0] === "scene" && same(pending[1], slot)) pending = null;
       else if (same(sceneOn, slot)) { sceneOn = null; extras = []; fadeOut(busy().filter((v) => same(voices[v].slot, slot))); }
-      else { sceneOn = null; extras = []; fadeOut(busy()); pending = ["scene", slot]; }
+      else { sceneOn = null; extras = []; queued.clear(); fadeOut(busy()); pending = ["scene", slot]; }
+    } else if (layer()) {
+      if (b.type === "music" && pending) pending = null; // music instead of the waiting scene
+      pressLayer(key, slot, b);
     } else if (b.type === "music") {
       if (pending && pending[0] === "music" && same(pending[1], slot)) pending = null;
       else if (same(voices[0].slot, slot) && !voices[0].fading) fadeOut([0]);
@@ -639,12 +814,15 @@ const Sim = (() => {
     }
   }
   function tick() {
-    if (!build || !voices.length) return;
+    if (!build) return;
     const now = performance.now() / 1000;
+    if (show && show.kind === "welcome" && (show.sound ? show.ended : now - show.began >= 5)) endShow();
+    if (!voices.length) { if (currentTab === "sim") paint(now); return; }
     for (const [key, v] of [...heldPlay]) if (!pressed.has(key)) { heldPlay.delete(key); voices[v].fading = true; voices[v].fast = true; }
     const talking = [...pressed].some((n) => { const b = B([cur, n]); return b && b.type === "duck"; });
     const tt = talking ? build.settings.talk_share : 1, fs = S("fade_step");
-    talk = talk < tt ? Math.min(tt, talk + fs * 4) : Math.max(tt, talk - fs * 4);
+    const ts = opt("fades") ? fs * 4 : 1;
+    talk = talk < tt ? Math.min(tt, talk + ts) : Math.max(tt, talk - ts);
     for (const [key, [v, slot, at]] of [...holds]) {
       if (!pressed.has(key)) holds.delete(key);
       else if (now - at >= build.settings.hold_time) {
@@ -656,15 +834,17 @@ const Sim = (() => {
     for (const v of busy()) {
       if (voices[v].ended) {
         const slot = voices[v].slot, b = B(slot);
-        const next = opt("playlists") && v === 0 && !voices[v].fading && !pending && b && b.type === "music" && filesOf(b).length > 1;
+        const next = opt("playlists") && (v === 0 || layer()) && !voices[v].fading && !pending && !queued.has(v) && b && b.type === "music" && filesOf(b).length > 1;
         stopVoice(v);
         if (next) start(0, slot, { fadeIn: true });
       }
     }
-    const dip = EFFECTS.some((v) => playing(v) && !voices[v].loop && !voices[v].fading && (B(voices[v].slot) || {}).type === "effect");
+    const all = voices.map((_, i) => i);
+    const dip = (layer() ? all : EFFECTS).some((v) => playing(v) && !voices[v].loop && !voices[v].fading && (B(voices[v].slot) || {}).type === "effect");
     for (const v of busy()) {
-      const vo = voices[v]; const step = vo.fast ? S("release_fade") : fs;
-      let target = vo.fading ? 0 : vo.want * (v === 0 && dip ? S("duck_share") : 1);
+      const vo = voices[v]; const step = vo.noFade ? 1 : vo.fast ? S("release_fade") : fs;
+      const dipped = dip && (layer() ? (B(vo.slot) || {}).type === "music" : v === 0);
+      let target = vo.fading ? 0 : vo.want * (dipped ? S("duck_share") : 1);
       vo.now = vo.now < target ? Math.min(target, vo.now + step) : Math.max(target, vo.now - step);
       if (vo.gain) vo.gain.gain.value = vo.now * master * talk;
       if (vo.fading && vo.now === 0) stopVoice(v);
@@ -676,17 +856,22 @@ const Sim = (() => {
         pending = null; sceneOn = slot; let v = 0;
         for (const s of B(slot).scene || []) {
           if (s.mode === "random") { if (opt("scene_random")) extras.push([now + rnd(s.min, s.max), s]); }
-          else if (v < VOICES) { start(v, slot, { loop: s.mode === "loop", src: s.src, level: (s.volume ?? 100) / 100, fadeIn: true }); v++; }
+          else if (v < VOICES) { start(v, slot, { loop: s.mode === "loop", src: s.src, level: (s.volume ?? 100) / 100, fadeIn: true, fade: opt("fades") }); v++; }
         }
       }
     }
     if (sceneOn) for (const e of extras) if (now >= e[0]) {
       e[0] = now + rnd(e[1].min, e[1].max);
-      const free = EFFECTS.filter((v) => !playing(v));
-      if (free.length) start(free[0], sceneOn, { loop: false, src: e[1].src, level: (e[1].volume ?? 100) / 100 });
+      const free = freeVoice(layer() ? all : EFFECTS);
+      if (free != null) start(free, sceneOn, { loop: false, src: e[1].src, level: (e[1].volume ?? 100) / 100, fade: opt("fades") });
     }
+    startQueued();
+    // idle light show: only while nothing plays; a sound starting ends it
     const idle = build.settings.idle_minutes;
-    if (opt("idle_dim") && idle && !dimmed && now - lastPress > idle * 60) dimmed = true;
+    const isBusy = busy().length || queued.size || sceneOn || pending;
+    if (isBusy) { lastBusy = now; if (show && show.kind === "idle") endShow(); }
+    else if (!show && opt("idle_show") && idle && now - Math.max(lastPress, lastBusy) > idle * 60) show = { kind: "idle", began: now, effects: showEffects() };
+    if (!opt("idle_show") && opt("idle_dim") && idle && !dimmed && now - lastPress > idle * 60) dimmed = true;
     if (currentTab === "sim") paint(now);
   }
   const rnd = (a, b) => (a ?? 20) + Math.random() * Math.max(0, (b ?? 60) - (a ?? 20));
@@ -724,6 +909,13 @@ const Sim = (() => {
   }
   function paint(now) {
     if (!keys.length) return;
+    if (show) {
+      const cols = showColors(now - show.began, show.effects.length ? show.effects : ["swirl"]);
+      cols.forEach((c, i) => { const f = (x) => Math.round(Math.min(255, x * 1.4)); keys[i].style.background = `rgb(${f(c[0])},${f(c[1])},${f(c[2])})`; keys[i].textContent = ""; });
+      $("#simNow").textContent = show.kind === "welcome" ? "Welcome light show (power-on). Any press skips it and plays nothing."
+        : "Idle light show. A press stops it and does what the button does.";
+      return;
+    }
     const bright = dimmed ? 0.35 : 1;
     const share = opt("pulse") ? 0.55 + 0.45 * Math.sin(now * 4) : 1;
     for (let n = 1; n <= 32; n++) {
@@ -749,10 +941,11 @@ const Sim = (() => {
     if (dg) dg.textContent = `Browser sound: ${ctx ? ctx.state : "not started"}${diag.tap ? ` · last tap: ${diag.tap} → ${diag.result}` : ""}`;
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
-  $("#simReset").onclick = () => { reset(); drawBoard(); };
+  $("#simReset").onclick = () => { reset(); drawBoard(); powerOn(); };
+  $("#simShow").onclick = () => previewShow();
   $("#simUnlock").onclick = () => { if (ctx) ctx.resume().then(() => $("#simUnlock").classList.add("hidden")); };
   ["pointerup", "touchend", "click", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (ctx && ctx.state !== "running") ctx.resume(); }, { capture: true, passive: true }));
-  return { open, reset, preload, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
+  return { open, reset, preload, previewShow, stopAll: (hard) => { endShow(); if (voices.length) stopAll(hard); } };
 })();
 
 // ------------------------------------------------------------------ 5. labels

@@ -12,7 +12,8 @@ import zipfile
 
 import boardspec
 
-RESERVED = {"loop", "hold", "bgm", "stop", "scene", "volup", "voldown", "bank", "duck"}
+RESERVED = {"loop", "hold", "bgm", "stop", "scene", "volup", "voldown", "bank", "duck",
+            "fade", "nofade"}
 
 
 def slug(text, color_names, fallback="sound"):
@@ -37,6 +38,19 @@ def slug(text, color_names, fallback="sound"):
 def clean_name(name):
     return os.path.splitext(name or "")[0]
 
+
+
+def export_choices(options):
+    """play_mode and show_effects for soundboard.json, checked against boardspec."""
+    out = {}
+    for k, _, _, d, vals in boardspec.CHOICES:
+        v = options.get(k)
+        out[k] = v if v in [x for x, _ in vals] else d
+    names = [k for k, _ in boardspec.SHOW_EFFECTS]
+    chosen = options.get("show_effects")
+    out["show_effects"] = ([e for e in names if e in chosen] if isinstance(chosen, list)
+                           else list(names))
+    return out
 
 
 def build_plan(build, color_names):
@@ -117,6 +131,10 @@ def build_plan(build, color_names):
                     item["hold"] = hold
                     if hold:
                         words += " hold"
+                fade = b.get("fade")
+                if isinstance(fade, bool):  # only when set; else the fades option
+                    item["fade"] = fade
+                    words += " fade" if fade else " nofade"
                 if volume is not None:
                     words += " vol%d" % int(volume)
                 words += color_word
@@ -179,7 +197,8 @@ def build_plan(build, color_names):
         "name": build.get("name", ""),
         "made_by": "soundboard builder",
         "made": datetime.datetime.now().isoformat(timespec="seconds"),
-        "options": {k: bool(options.get(k, d)) for k, _, _, d in boardspec.OPTIONS},
+        "options": dict({k: bool(options.get(k, d)) for k, _, _, d in boardspec.OPTIONS},
+                        **export_choices(options)),
         "settings": {k: settings.get(k, d) for k, _, _, d, *_ in boardspec.SETTINGS},
         "colors": {k: colors.get(k, d) for k, _, d in boardspec.COLORS},
         "banks": setup_banks,

@@ -10,6 +10,11 @@ The fake MP3 decoder reads the real MP3 frame header, so wrong sample rates or
 channel counts show up the same way they would on the board.
 --press "t:n,..." presses button n (1-32) at t seconds and lets go 0.2 s later
 (write t:n:hold to hold it for 1.5 s).
+--welcome-seconds 2 sets how long welcome.mp3 "plays" (default 2).
+
+The report's "played" list has each sound start (time, voice, file, loop, the
+voice level at the start); "stopped" has each voice stop (time, voice; voice
+"out" is the welcome sound); "said" has every print with its time.
 """
 import builtins
 import json
@@ -85,7 +90,9 @@ class MP3Decoder:
 
 # ---------------------------------------------------------------- audio
 LOG = []
+STOPS = []
 CLOCK = [0.0]
+WELCOME_SECONDS = [2.0]
 
 
 class Voice:
@@ -118,9 +125,11 @@ class Mixer:
         v._loop = loop
         v.ends = None if loop else CLOCK[0] + 1.0  # every fake sound lasts 1 s
         LOG.append({"t": round(CLOCK[0], 2), "voice": voice, "file": os.path.relpath(
-            decoder.path, ROOT), "loop": loop})
+            decoder.path, ROOT), "loop": loop, "level": round(v.level, 3)})
 
     def stop_voice(self, voice=0):
+        if self.voice[voice].playing:
+            STOPS.append({"t": round(CLOCK[0], 2), "voice": voice})
         self.voice[voice].playing = False
 
     def tick(self):
@@ -133,16 +142,28 @@ MIXERS = []
 
 
 class AudioOut:
+    """Plays the mixer, or the welcome sound for WELCOME_SECONDS."""
     def __init__(self, *a, **kw):
-        self.playing = False
+        self.ends = None
+
+    @property
+    def playing(self):
+        return self.ends is not None and CLOCK[0] < self.ends
 
     def play(self, source):
         if isinstance(source, Mixer):
             MIXERS.append(source)
-        self.playing = False  # the welcome sound "ends" at once
+            self.ends = None
+            return
+        self.ends = CLOCK[0] + WELCOME_SECONDS[0]
+        LOG.append({"t": round(CLOCK[0], 2), "voice": "out",
+                    "file": os.path.relpath(getattr(source, "path", "?"), ROOT),
+                    "loop": False, "level": 1.0})
 
     def stop(self):
-        self.playing = False
+        if self.playing:
+            STOPS.append({"t": round(CLOCK[0], 2), "voice": "out"})
+        self.ends = None
 
 
 # ---------------------------------------------------------------- trellis
@@ -191,8 +212,10 @@ def install_fakes(cp_major):
         "audiomp3": types.SimpleNamespace(MP3Decoder=MP3Decoder),
         "adafruit_trellism4": types.SimpleNamespace(TrellisM4Express=TrellisM4Express),
     }
-    color = types.SimpleNamespace(pack=lambda: 0)
-    fancy = types.SimpleNamespace(palette_lookup=lambda palette, pos: color)
+    def palette_lookup(palette, pos):
+        color = palette[int(pos * len(palette)) % len(palette)]
+        return types.SimpleNamespace(pack=lambda: color if isinstance(color, int) else 0)
+    fancy = types.SimpleNamespace(palette_lookup=palette_lookup)
     pkg = types.ModuleType("adafruit_fancyled")
     pkg.adafruit_fancyled = fancy
     mods["adafruit_fancyled"] = pkg
@@ -215,6 +238,8 @@ def main():
         cp = int(args[args.index("--cp") + 1])
     if "--seconds" in args:
         LIMIT[0] = float(args[args.index("--seconds") + 1])
+    if "--welcome-seconds" in args:
+        WELCOME_SECONDS[0] = float(args[args.index("--welcome-seconds") + 1])
     if "--press" in args:
         for part in args[args.index("--press") + 1].split(","):
             bits = part.split(":")
@@ -224,9 +249,15 @@ def main():
     sys.path.insert(0, ROOT)  # color_names.py
     install_fakes(cp)
     printed = []
+    said = []
     real_print = builtins.print
-    scope = {"__name__": "__main__", "open": fake_open,
-             "print": lambda *a, **k: printed.append(" ".join(str(x) for x in a))}
+
+    def board_print(*a, **k):
+        text = " ".join(str(x) for x in a)
+        printed.append(text)
+        said.append({"t": round(CLOCK[0], 2), "text": text})
+
+    scope = {"__name__": "__main__", "open": fake_open, "print": board_print}
     code = REAL_OPEN(os.path.join(ROOT, "code.py")).read()
     error = None
     try:
@@ -248,7 +279,7 @@ def main():
                 continue
             item = {"kind": b["kind"], "files": b.get("files"), "level": b.get("level"),
                     "color": names.get(b.get("color"), "#%06x" % (b.get("color") or 0)),
-                    "hold": b.get("hold"), "loop": b.get("loop")}
+                    "hold": b.get("hold"), "loop": b.get("loop"), "fade": b.get("fade")}
             for flag in ("bad", "empty"):
                 if b.get(flag):
                     item[flag] = True
@@ -261,10 +292,14 @@ def main():
         "TALK_SHARE", "FADE_STEP", "HOLD_TIME", "RELEASE_FADE", "EFFECT_VOICES",
         "BRIGHTNESS", "IDLE_MINUTES", "IDLE_BRIGHTNESS", "PULSE", "MUSIC_DIP", "FADES",
         "HOLD_TO_LOOP", "HOLD_TO_PLAY", "SHUFFLE", "PLAYLISTS", "WELCOME", "SCENE_RANDOM",
-        "BLINK_BAD", "USE_BANKS", "IDLE_DIM")}
+        "BLINK_BAD", "USE_BANKS", "IDLE_DIM", "PLAY_MODE", "WELCOME_SHOW", "IDLE_SHOW",
+        "SHOW_EFFECTS")}
     settings["BANK_COLORS"] = [names.get(c, "#%06x" % c) for c in scope.get("BANK_COLORS", [])]
+    trellis = scope.get("trellis")
+    settings["brightness_now"] = trellis.pixels.brightness if trellis else None
     report = {"used_json": scope.get("SETUP") is not None, "settings": settings,
-              "banks": banks, "played": LOG, "printed": printed, "error": error}
+              "banks": banks, "played": LOG, "stopped": STOPS, "printed": printed,
+              "said": said, "error": error}
     real_print(json.dumps(report, indent=1))
 
 

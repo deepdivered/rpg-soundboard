@@ -138,7 +138,7 @@ Each time: choose **Tools > Apply Macro > Soundboard**, pick **Files...**, and s
 
 ### Welcome and intro
 
-If you want an intro with a swirling light effect, put **welcome.mp3** in the root directory. Any MP3 format works for this one. Press any button to skip it.
+If you want an intro sound, put **welcome.mp3** in the root directory. Any MP3 format works for this one. While it plays, the board runs its welcome light show (see **Lights** below). Press any button to skip the intro: the sound and the lights stop, and that press doesn't play its button. Without welcome.mp3 the light show still runs for about 5 seconds at power-on (set **WELCOME_SHOW = False** to switch it off).
 
 ### Soundboard builder app (easiest)
 
@@ -158,6 +158,7 @@ Name each MP3 in **/samples** with its button number first, **01** to **32**. Bu
 - **Stop-all button:** make an empty text file named with a number and the word stop, like **32 stop.txt**. Pressing it fades out everything.
 - **Volume buttons:** empty text files **30 volup.txt** and **29 voldown.txt** (any numbers) turn the overall volume up or down. Each press is 10%.
 - **Bank button:** an empty text file like **25 bank.txt** switches between sound banks. See below.
+- **No fade:** put **nofade** in a music or effect name, like **29 bgm_drums loop nofade.mp3**. That button starts and stops at once instead of fading. Put **fade** in the name to make a button fade when fades are switched off for the rest (**FADES = False**).
 - **Hold to play:** put **hold** in an effect's name, like **06 growl hold.mp3**. It plays (and repeats) only while you hold the button and fades out when you let go. These buttons don't use the hold-to-loop trick below.
 - **Push-to-duck:** an empty text file like **27 duck.txt** makes a button that drops all sounds low while you hold it, so you can talk at the table. Let go and they come back. **TALK_SHARE** in the settings sets how low.
 
@@ -185,7 +186,15 @@ Press the bank button to move to the next bank. Its light shows which bank you'r
 
 The NeoTrellis M4 can't read battery level when it runs on a USB power bank, so there's no low-battery light. Most power banks just switch off when empty.
 
-Playing buttons gently pulse. After 10 minutes with no presses, the board dims its lights, and any press brings them back. Both can be changed in the settings at the top of **code.py** (**PULSE**, **IDLE_MINUTES**).
+Playing buttons gently pulse.
+
+**Light shows.** The board has two light shows that cycle through these effects, about 8 seconds each: **swirl**, **rainbow**, **sparkle**, **wipe** (colors sweep across) and **breathe** (the whole board glows up and down).
+
+- **Welcome show:** at power-on, while welcome.mp3 plays (about 5 seconds without one). Any press skips it and plays nothing.
+- **Idle show:** after 10 minutes with no presses, and only while nothing is playing (no sound, no scene), the board starts its idle show. Press any button and the show stops and that button does its normal job. If a sound starts by itself, the show stops too. The idle show only runs while the board is quiet, so it can't make sounds stutter.
+- With the idle show off, the board dims its lights after 10 minutes instead, and any press brings them back.
+
+Change these in the settings at the top of **code.py**: **WELCOME_SHOW**, **IDLE_SHOW**, **SHOW_EFFECTS** (remove effects you don't want), **IDLE_MINUTES**, **PULSE**. The show colors are **INTRO_SWIRL**. In the builder app they're all under **Options → Lights**.
 
 The board restarts by itself when you copy files to it, so new sounds work right away. Once any file starts with a number, **soundboard.txt** is ignored. If no file does, the board uses **soundboard.txt** as below.
 
@@ -276,10 +285,16 @@ BLACK = 0x000000
 
 ## 5. Ready to use
 
-Your soundboard is now ready to use.
+Your soundboard is now ready to use. It has two ways to stack sounds, set by **PLAY_MODE** in **code.py** (or **Options → How sounds play** in the builder app):
 
-- **Music buttons:** press to start, press again to fade it out. Pressing a different music button fades one into the next.
-- **Effect buttons:** tap to play. Two can play at once over the music, and a third replaces the oldest. The music dips while an effect plays.
+- **Layer (the default):** every button, music or effect, plays on top of whatever is already playing, up to 3 sounds at once. When all 3 are playing, the one that started first fades out quickly and the new one takes its place. Press a music button again to fade it out.
+- **Classic:** one music at a time. Pressing a different music button fades one into the next. Two effects can play at once over the music, and a third replaces the oldest.
+
+Scenes replace everything in both modes.
+
+- **Music buttons:** press to start, press again to fade it out.
+- **Effect buttons:** tap to play. The music dips while an effect plays.
+- **Fades:** **FADES** in code.py (or **Options → Fades**) is the default for every button. Each music or effect button can switch it off or on for itself (a **Fade in / out** tick box in the builder app, or **nofade** / **fade** in the file name). A button without fades starts and stops instantly. Effects always start at once; their fade is for stopping.
 - **Loop an effect:** hold its button for a moment. It turns yellow and repeats. Tap it again to stop. Looping effects don't dip the music.
 - A button turns white while its sound plays.
 

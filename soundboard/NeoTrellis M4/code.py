@@ -53,6 +53,16 @@ RELEASE_FADE = 0.05   # How fast a "hold" sound fades when you let go (bigger = 
 EFFECT_VOICES = 2     # Effects that can play at the same time over the music.
                       # Set 1 if playback stutters. 3 may work but is untested.
                       # A scene can use the music plus all effect voices.
+PLAY_MODE = "layer"   # How sounds stack up:
+                      # "layer"   = every button plays on top of what's already playing,
+                      #             music or effect, up to 3 sounds at once (1 + EFFECT_VOICES).
+                      #             When all are busy, the oldest fades out to make room.
+                      # "classic" = one music at a time (a new music crossfades), plus
+                      #             EFFECT_VOICES effects on top.
+                      # Scenes always replace everything.
+FADES = True          # True = sounds fade in and out. False = start and stop at once.
+                      # A "nofade" word in a file name turns fades off for that button,
+                      # a "fade" word turns them on.
 
 # --- Button lights ---
 BRIGHTNESS = 0.1      # Light brightness. 0.05 = dim, 0.3 = bright (higher uses more power).
@@ -69,7 +79,17 @@ BANK_COLORS = [GREEN, BLUE, PINK]  # Bank button color for bank 1, 2 and 3.
 PLAYING_COLOR = WHITE # A button while its sound plays.
 LOOP_COLOR = YELLOW   # An effect button while it loops.
 BAD_FILE_COLOR = RED  # Blinks on buttons whose files can't be played.
-INTRO_SWIRL = [RED, GREEN, BLUE]  # Colors of the welcome swirl. Use 2 or more.
+INTRO_SWIRL = [RED, GREEN, BLUE]  # Colors of the welcome swirl and light shows. Use 2 or more.
+
+# --- Light shows ---
+WELCOME_SHOW = True   # True = a light show at power-on while welcome.mp3 plays
+                      # (about 5 seconds if there's no welcome.mp3). Any press skips it.
+IDLE_SHOW = True      # True = a light show after IDLE_MINUTES with no presses and
+                      # nothing playing. A press stops it and does what the button does.
+                      # It replaces dimming. False = the lights dim instead.
+SHOW_EFFECTS = ["swirl", "rainbow", "sparkle", "wipe", "breathe"]
+                      # The light effects the shows cycle through, about 8 seconds each.
+                      # Remove any you don't like (keep at least one).
 
 # --- Files ---
 SAMPLE_FOLDER = "/samples/"  # Folder on the board that holds the MP3s.
@@ -87,7 +107,6 @@ SAMPLE_RATE = 22050          # Every MP3 must be this rate. Only change it if yo
 # Delete soundboard.json to go back to file names (or soundboard.txt).
 # ---------------------------------------------------------------------------
 MUSIC_DIP = True      # music dips under effects
-FADES = True          # fade in / fade out / crossfade (off = instant)
 HOLD_TO_LOOP = True   # hold an effect button to loop it
 HOLD_TO_PLAY = True   # "hold" effects play only while held
 SHUFFLE = True        # random variants and shuffled playlists (off = in order)
@@ -109,7 +128,9 @@ JSON_SWITCHES = {"music_dip": "MUSIC_DIP", "fades": "FADES", "hold_to_loop": "HO
                  "hold_to_play": "HOLD_TO_PLAY", "shuffle": "SHUFFLE",
                  "playlists": "PLAYLISTS", "welcome": "WELCOME",
                  "scene_random": "SCENE_RANDOM", "blink_bad": "BLINK_BAD",
-                 "banks": "USE_BANKS", "pulse": "PULSE", "idle_dim": "IDLE_DIM"}
+                 "banks": "USE_BANKS", "pulse": "PULSE", "idle_dim": "IDLE_DIM",
+                 "welcome_show": "WELCOME_SHOW", "idle_show": "IDLE_SHOW"}
+SHOW_NAMES = ("swirl", "rainbow", "sparkle", "wipe", "breathe")
 JSON_COLORS = {"effect": "EFFECT_COLOR", "music": "MUSIC_COLOR", "scene": "SCENE_COLOR",
                "stop": "STOP_COLOR", "volume": "VOLUME_COLOR", "duck": "DUCK_COLOR",
                "playing": "PLAYING_COLOR", "loop": "LOOP_COLOR", "bad_file": "BAD_FILE_COLOR"}
@@ -167,6 +188,10 @@ if SETUP is not None:
         for json_key, setting in JSON_SWITCHES.items():
             if isinstance(switches.get(json_key), bool):
                 here[setting] = switches[json_key]
+        if switches.get("play_mode") in ("layer", "classic"):
+            PLAY_MODE = switches["play_mode"]
+        if isinstance(switches.get("show_effects"), list):
+            SHOW_EFFECTS = [e for e in switches["show_effects"] if e in SHOW_NAMES]
     colors = SETUP.get("colors")
     if isinstance(colors, dict):
         for json_key, setting in JSON_COLORS.items():
@@ -184,11 +209,11 @@ if SETUP is not None:
 
 if not MUSIC_DIP:
     DUCK_SHARE = 1.0
-if not FADES:
-    FADE_STEP = 1.0
-    RELEASE_FADE = 1.0
-if not IDLE_DIM:
-    IDLE_MINUTES = 0
+SHOW_EFFECTS = [e for e in SHOW_EFFECTS if e in SHOW_NAMES] or ["swirl"]
+LAYER = PLAY_MODE != "classic"
+TALK_STEP = FADE_STEP * 4 if FADES else 1.0  # push-to-duck speed
+DIM_MINUTES = IDLE_MINUTES if IDLE_DIM and not IDLE_SHOW else 0
+SHOW_MINUTES = IDLE_MINUTES if IDLE_SHOW else 0
 
 CHANNELS = 2                  # output is stereo: one channel per speaker
 # CircuitPython 10 and newer play mono MP3s on both speakers.
@@ -220,6 +245,7 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #   loop                          music repeats
 #   vol40                         this button's volume (0 to 100)
 #   hold                          effect plays only while the button is held
+#   nofade / fade                 this button starts and stops at once / fades
 # Several files with the same number: a random one plays each press.
 # A music button with several files and no "loop" plays them as a shuffled
 # playlist, one after another.
@@ -274,7 +300,7 @@ def folder_buttons(folder):
             else:
                 kind = "effect"
             button = {"files": [], "color": None, "level": None, "kind": kind,
-                      "folder": folder, "hold": False}
+                      "folder": folder, "hold": False, "fade": None}
             found[number - 1] = button
         for word in words:
             upper = word.upper()
@@ -288,6 +314,10 @@ def folder_buttons(folder):
             button["files"].append(folder + name)
             if "hold" in lower:
                 button["hold"] = True
+            if "nofade" in lower:
+                button["fade"] = False
+            elif "fade" in lower and button["fade"] is None:
+                button["fade"] = True
         elif button["kind"] == "scene" and control == "scene" and not button["files"]:
             button["files"].append(folder + name)
     if not any(found):
@@ -311,7 +341,7 @@ def soundboard_txt_buttons():
                 name = name.strip()
                 buttons.append({"files": [name],
                                 "color": eval(color.strip()),  # pylint: disable=eval-used
-                                "level": None, "folder": "", "hold": False,
+                                "level": None, "folder": "", "hold": False, "fade": None,
                                 "kind": "music" if name.startswith("bgm_") else "effect"})
     except OSError:
         print("No numbered files in", SAMPLE_FOLDER, "and no soundboard.txt")
@@ -337,12 +367,14 @@ def json_banks(setup):
             files = item.get("files")
             volume = item.get("volume")
             loop = item.get("loop")
+            fade = item.get("fade")
             button = {"files": [f for f in files if isinstance(f, str) and f]
                                if isinstance(files, list) else [],
                       "color": color_value(item.get("color")),
                       "level": min(100, max(0, volume)) / 100 if is_number(volume) else None,
                       "kind": kind, "folder": "", "hold": item.get("hold") is True,
-                      "loop": loop if isinstance(loop, bool) else None}
+                      "loop": loop if isinstance(loop, bool) else None,
+                      "fade": fade if isinstance(fade, bool) else None}
             if kind == "scene":
                 sounds = item.get("sounds")
                 button["scene"] = sounds if isinstance(sounds, list) else []
@@ -415,30 +447,106 @@ def right_format(decoder):
     return decoder.channel_count == 2 or (decoder.channel_count == 1 and MONO_OK)
 
 
+def scale(color, share):
+    return ((int(((color >> 16) & 255) * share) << 16)
+            | (int(((color >> 8) & 255) * share) << 8)
+            | int((color & 255) * share))
+
+
 # ---------------------------------------------------------------------------
-# Welcome sound and light swirl (any MP3 format works here)
+# Light shows: at power-on (welcome) and when the board is idle.
+# They cycle through SHOW_EFFECTS, SHOW_SECONDS each, at about 20 frames a second.
 # ---------------------------------------------------------------------------
-def play_welcome():
-    try:
-        intro = load(1, "welcome.mp3")
-    except OSError:
-        return  # no welcome.mp3, skip the intro
-    audio.play(intro)
-    swirl = 0
-    while audio.playing:
+SHOW_SECONDS = 8
+SHOW_FRAME = 0.05      # seconds between frames (20 a second)
+RAINBOW = [RED, ORANGE, YELLOW, GREEN, AQUA, BLUE, PURPLE, PINK]
+sparks = [0.0] * 32    # sparkle: each button's glow
+spark_color = [0] * 32
+
+
+def show_frame(t):
+    """Draw the light show t seconds after it began."""
+    name = SHOW_EFFECTS[int(t // SHOW_SECONDS) % len(SHOW_EFFECTS)]
+    colors = INTRO_SWIRL
+    step = int(t / SHOW_FRAME)
+    if name == "swirl":
         for i in range(32):
-            color = fancy.palette_lookup(INTRO_SWIRL, ((swirl + i) % 32) / 32)
-            trellis.pixels[key_of(i)] = color.pack()
-        swirl += 1
+            trellis.pixels[key_of(i)] = fancy.palette_lookup(colors, ((step + i) % 32) / 32).pack()
+    elif name == "rainbow":
+        for i in range(32):
+            x, y = key_of(i)
+            pos = ((x + y) / 12 + t * 0.25) % 1.0
+            trellis.pixels[key_of(i)] = fancy.palette_lookup(RAINBOW, pos).pack()
+    elif name == "sparkle":
+        for _ in range(2):
+            i = random.randrange(32)
+            sparks[i] = 1.0
+            spark_color[i] = random.randrange(len(colors))
+        for i in range(32):
+            sparks[i] *= 0.8
+            trellis.pixels[key_of(i)] = scale(colors[spark_color[i]], sparks[i])
+    elif name == "wipe":
+        column = (step // 2) % 8  # a new column every 0.1 s
+        sweep = step // 16
+        new = colors[sweep % len(colors)]
+        old = colors[(sweep - 1) % len(colors)]
+        for i in range(32):
+            trellis.pixels[key_of(i)] = new if i % 8 <= column else old
+    else:  # breathe
+        share = 0.05 + 0.95 * (0.5 - 0.5 * math.cos(t * 2))
+        trellis.pixels.fill(scale(colors[int(t / math.pi) % len(colors)], share))
+
+
+def welcome_show(seconds, sound):
+    """Power-on show: while the welcome sound plays, or for seconds without one.
+    Any press ends it (and only skips the intro)."""
+    print("Light show on")
+    began = time.monotonic()
+    next_frame = began
+    while True:
+        now = time.monotonic()
+        if (sound and not audio.playing) or (not sound and now - began >= seconds):
+            break
         if trellis.pressed_keys:  # any button skips the intro
             break
+        if now >= next_frame:
+            next_frame = now + SHOW_FRAME
+            show_frame(now - began)
         time.sleep(0.005)
+    print("Light show off")
+
+
+# ---------------------------------------------------------------------------
+# Welcome sound and light show or swirl (any MP3 format works here)
+# ---------------------------------------------------------------------------
+def play_welcome():
+    sound = False
+    if WELCOME:
+        try:
+            audio.play(load(1, "welcome.mp3"))
+            sound = True
+        except OSError:
+            pass  # no welcome.mp3
+    if WELCOME_SHOW:
+        welcome_show(5, sound)
+    elif sound:
+        swirl = 0
+        while audio.playing:
+            for i in range(32):
+                color = fancy.palette_lookup(INTRO_SWIRL, ((swirl + i) % 32) / 32)
+                trellis.pixels[key_of(i)] = color.pack()
+            swirl += 1
+            if trellis.pressed_keys:  # any button skips the intro
+                break
+            time.sleep(0.005)
+    else:
+        return
     audio.stop()
     trellis.pixels.fill(0)
     time.sleep(0.5)
 
 
-if WELCOME:
+if WELCOME or WELCOME_SHOW:
     play_welcome()
 gc.collect()
 
@@ -603,6 +711,8 @@ looping = set()        # voices that loop
 started = []           # effect voices, oldest first
 fading = set()         # voices fading out, stopped when silent
 fast = set()           # voices fading out quickly (hold sounds let go)
+no_fade = set()        # voices that start and stop at once (fades off for them)
+queued = {}            # voice -> (key, slot): starts when that voice is free (layer mode)
 held_play = {}         # key -> voice for "hold" sounds playing while held
 talk = 1.0             # push-to-duck share, 1.0 = normal
 level_now = [0.0] * VOICES   # each voice's current volume (before master)
@@ -615,7 +725,9 @@ scene_on = None        # slot of the scene that's on
 extras = []            # scene random sounds: [due time, path, level, low, high]
 master = MASTER_START
 last_press = time.monotonic()
+last_busy = last_press  # last time a sound played or a scene was on
 dimmed = False
+show_on = False
 for v in range(VOICES):
     mixer.voice[v].level = 0
 
@@ -623,12 +735,6 @@ for v in range(VOICES):
 def kind_on(voice):
     b = B(playing[voice]) if voice in playing else None
     return b["kind"] if b else None
-
-
-def scale(color, share):
-    return ((int(((color >> 16) & 255) * share) << 16)
-            | (int(((color >> 8) & 255) * share) << 8)
-            | int((color & 255) * share))
 
 
 def button_color(index, share=1.0):
@@ -671,9 +777,18 @@ def pick_file(slot):
     return path
 
 
-def start(voice, slot, loop=None, path=None, level=None, fade_in=False):
+def button_fades(b):
+    """True if this button fades in and out: its own setting, or FADES."""
+    return FADES if b.get("fade") is None else b["fade"]
+
+
+def start(voice, slot, loop=None, path=None, level=None, fade_in=False, fade=None):
     """Play a sound on a voice. Returns True if it started."""
     b = B(slot)
+    if fade is None:
+        fade = button_fades(b)
+    if not fade:
+        fade_in = False
     if path is None:
         path = pick_file(slot)
     if loop is None:
@@ -703,10 +818,14 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False):
     fading.discard(voice)
     fast.discard(voice)
     looping.discard(voice)
+    if fade:
+        no_fade.discard(voice)
+    else:
+        no_fade.add(voice)
     level_want[voice] = level
     level_now[voice] = first
     level_out[voice] = first * master * talk
-    if voice != MUSIC_VOICE:
+    if voice != MUSIC_VOICE or LAYER:
         if voice in started:
             started.remove(voice)
         started.append(voice)
@@ -722,6 +841,7 @@ def stop(voice):
     looping.discard(voice)
     fading.discard(voice)
     fast.discard(voice)
+    no_fade.discard(voice)
     if voice in started:
         started.remove(voice)
     light(slot)
@@ -729,7 +849,9 @@ def stop(voice):
 
 def fade_out(voices):
     for v in voices:
-        if v in playing:
+        if v in no_fade:
+            stop(v)  # this sound doesn't fade: stop it now
+        elif v in playing:
             fading.add(v)
 
 
@@ -739,6 +861,83 @@ def end_scene():
     scene_on = None
     extras = []
     light(old)
+
+
+def free_voice(voices):
+    """A free voice from the list, or None."""
+    for v in voices:
+        if v not in playing and v not in queued:
+            return v
+    return None
+
+
+def make_room(key, slot):
+    """Layer mode, all voices busy: the oldest fades out quickly, then this sound
+    takes its voice. Returns the voice if it's free now, else None (queued)."""
+    candidates = [v for v in started if v not in queued] or list(started)
+    voice = candidates[0] if candidates else MUSIC_VOICE
+    for k in [k for k in holds if holds[k][0] == voice]:
+        del holds[k]
+    for k in [k for k in held_play if held_play[k] == voice]:
+        del held_play[k]
+    if voice in no_fade or voice not in playing:
+        if voice in playing:
+            stop(voice)
+        queued.pop(voice, None)
+        return voice
+    fading.add(voice)
+    fast.add(voice)
+    queued[voice] = (key, slot)
+    return None
+
+
+def start_queued():
+    """Layer mode: start sounds waiting for a voice that's now free."""
+    for voice in list(queued):
+        if voice not in playing:
+            key, slot = queued.pop(voice)
+            if B(slot) is not None:
+                begin(voice, key, slot)
+
+
+def begin(voice, key, slot):
+    """Start a music or effect button's sound on a free voice."""
+    b = B(slot)
+    if b["kind"] == "music":
+        start(voice, slot, fade_in=True)
+    elif b["hold"]:
+        if (key is None or key in trellis.pressed_keys) and start(voice, slot, loop=True):
+            held_play[key] = voice  # plays only while held
+    elif start(voice, slot, loop=False) and HOLD_TO_LOOP and key is not None:
+        holds[key] = (voice, slot, time.monotonic())
+
+
+def press_layer(key, slot):
+    """Layer mode: any music or effect plays on top, up to every voice at once."""
+    b = B(slot)
+    for v in list(queued):
+        if queued[v][1] == slot:
+            del queued[v]  # pressed again while waiting: cancel it
+            return
+    on = [v for v in playing if playing[v] == slot and v not in fading]
+    if on:
+        v = on[0]
+        if b["kind"] == "music" or (v in looping and not b["hold"]):
+            if b["kind"] == "music":
+                fade_out([v])  # same music again: fade it out
+            else:
+                stop(v)        # tap a looping effect to stop it
+            return
+        stop(v)                # same effect again: restart it
+        voice = v
+    else:
+        voice = free_voice(range(VOICES))
+        if voice is None:
+            voice = make_room(key, slot)
+            if voice is None:
+                return         # starts when the oldest has faded out
+    gc.collect()
+    begin(voice, key, slot)
 
 
 def press_music(slot):
@@ -761,6 +960,7 @@ def press_scene(slot):
         fade_out([v for v in playing if playing[v] == slot])
     else:
         end_scene()
+        queued.clear()
         fade_out(list(playing))  # crossfade: everything out, then the scene in
         pending = ("scene", slot)
 
@@ -782,7 +982,8 @@ def start_pending(now):
             if mode == "random":
                 extras.append([now + random.uniform(low, high), path, level, low, high])
             else:
-                start(voice, slot, loop=(mode == "loop"), path=path, level=level, fade_in=True)
+                start(voice, slot, loop=(mode == "loop"), path=path, level=level, fade_in=True,
+                      fade=FADES)
                 voice += 1
         light(slot)
 
@@ -792,9 +993,9 @@ def play_extras(now):
     for extra in extras:
         if now >= extra[0]:
             extra[0] = now + random.uniform(extra[3], extra[4])
-            free = [v for v in EFFECT_VOICE_LIST if v not in playing]
-            if free:
-                start(free[0], scene_on, loop=False, path=extra[1], level=extra[2])
+            free = free_voice(range(VOICES) if LAYER else EFFECT_VOICE_LIST)
+            if free is not None:
+                start(free, scene_on, loop=False, path=extra[1], level=extra[2], fade=FADES)
 
 
 def press_effect(key, slot):
@@ -821,6 +1022,7 @@ def press_effect(key, slot):
 def stop_all():
     global pending
     pending = None
+    queued.clear()
     end_scene()
     fade_out(list(playing))
 
@@ -840,6 +1042,10 @@ while True:
     new_keys = pressed - current_press
     if new_keys:
         last_press = now
+        if show_on:
+            show_on = False  # a press ends the idle show, then does its job
+            print("Light show off")
+            redraw_all()
         if dimmed:
             dimmed = False
             trellis.pixels.brightness = BRIGHTNESS
@@ -867,6 +1073,10 @@ while True:
             print("Volume: %d%%" % round(master * 100))
         elif kind == "scene":
             press_scene(slot)
+        elif LAYER:
+            if kind == "music" and pending is not None:
+                pending = None  # music instead of the scene that was waiting
+            press_layer(key, slot)
         elif kind == "music":
             press_music(slot)
         else:
@@ -884,9 +1094,9 @@ while True:
                   and B((cur_bank, k[1] * 8 + k[0]))["kind"] == "duck" for k in pressed)
     talk_target = TALK_SHARE if talking else 1.0
     if talk < talk_target:
-        talk = min(talk_target, talk + FADE_STEP * 4)
+        talk = min(talk_target, talk + TALK_STEP)
     elif talk > talk_target:
-        talk = max(talk_target, talk - FADE_STEP * 4)
+        talk = max(talk_target, talk - TALK_STEP)
 
     # Held effect buttons turn into loops
     for key in list(holds):
@@ -912,22 +1122,25 @@ while True:
         if not mixer.voice[v].playing:
             slot = playing[v]
             b = B(slot)
-            next_track = (PLAYLISTS and v == MUSIC_VOICE and v not in fading and pending is None
-                          and b is not None and b["kind"] == "music" and len(b["files"]) > 1)
+            next_track = (PLAYLISTS and (v == MUSIC_VOICE or LAYER) and v not in fading
+                          and pending is None and v not in queued and b is not None and b["kind"] == "music" and len(b["files"]) > 1)
             stop(v)
             if next_track:
                 start(MUSIC_VOICE, slot, fade_in=True)
 
     # Fades, the music dip and overall volume
     dip = any(v in playing and v not in looping and v not in fading
-              and kind_on(v) == "effect" for v in EFFECT_VOICE_LIST)
+              and kind_on(v) == "effect" for v in (range(VOICES) if LAYER else EFFECT_VOICE_LIST))
     for v in list(playing):
-        step = RELEASE_FADE if v in fast else FADE_STEP
+        if v in no_fade:
+            step = 1.0
+        else:
+            step = RELEASE_FADE if v in fast else FADE_STEP
         if v in fading:
             target = 0.0
         else:
             target = level_want[v]
-            if v == MUSIC_VOICE and dip:
+            if dip and ((LAYER and kind_on(v) == "music") or (not LAYER and v == MUSIC_VOICE)):
                 target *= DUCK_SHARE
         if level_now[v] < target:
             level_now[v] = min(target, level_now[v] + step)
@@ -940,17 +1153,35 @@ while True:
         if v in fading and level_now[v] == 0:
             stop(v)
     start_pending(now)
+    start_queued()
     if scene_on is not None:
         play_extras(now)
 
+    # Idle light show: only while nothing plays; any sound starting ends it
+    busy = playing or queued or scene_on is not None or pending is not None
+    if busy:
+        last_busy = now
+        if show_on:
+            show_on = False
+            print("Light show off")
+            redraw_all()
+    elif show_on:
+        if now >= next_pulse:
+            next_pulse = now + SHOW_FRAME
+            show_frame(now - show_began)
+    elif SHOW_MINUTES and now - max(last_press, last_busy) > SHOW_MINUTES * 60:
+        show_on = True
+        show_began = now
+        print("Light show on")
+
     # Living lights: playing buttons pulse, and the board dims when idle
-    if PULSE and now >= next_pulse:
+    if PULSE and not show_on and now >= next_pulse:
         next_pulse = now + 0.05
         share = 0.55 + 0.45 * math.sin(now * 4)
         for slot in set(playing.values()) | ({scene_on} if scene_on else set()):
             if slot[0] == cur_bank:
                 trellis.pixels[key_of(slot[1])] = button_color(slot[1], share)
-    if IDLE_MINUTES and not dimmed and now - last_press > IDLE_MINUTES * 60:
+    if DIM_MINUTES and not dimmed and now - last_press > DIM_MINUTES * 60:
         dimmed = True
         trellis.pixels.brightness = IDLE_BRIGHTNESS
 
