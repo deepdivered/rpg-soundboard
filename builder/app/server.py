@@ -500,6 +500,16 @@ def online_search():
     return jsonify({"results": results, "errors": errors})
 
 
+@app.get("/api/online/tta-browse")
+@plain_errors
+def online_tta_browse():
+    tags = [t for t in request.args.get("tags", "").split(",") if t.strip()][:5]
+    try:
+        return jsonify(tta.browse(os.path.join(DATA, "cache"), [t[:40] for t in tags], page_arg(request.args.get("page", 1))))
+    except online_common.SourceError as exc:
+        return err(source_error("tta", exc), 502)
+
+
 @app.get("/api/online/archive-files")
 @plain_errors
 def online_archive_files():

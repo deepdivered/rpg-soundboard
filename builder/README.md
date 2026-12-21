@@ -25,6 +25,8 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
    the word "sound" added and SoundCloud searches "sound effect", unless the search already says sound, music,
    ambience, sfx and the like. Internet Archive only shows items tagged as sound effects, ambience or field
    recordings (otherwise it is mostly podcasts and albums);
+   **📚 Browse Tabletop Audio** (under the search box) lists its whole collection, newest first, with
+   Setting (Fantasy, Horror, Sci-Fi…) and Kind (Ambience, Music) buttons to narrow it.
    **💾 Save** puts it where the **Save to** bar points (Setting, Type, and a Folder: one already there, or
    **➕ New folder…**); **Save as…** asks for a place for just that sound. Either way it goes into the sound
    library as an MP3

@@ -182,6 +182,21 @@ class SearchTests(Base):
 
 # ------------------------------------------------------------------ other read routes
 class ReadRouteTests(Base):
+    def test_tta_browse(self):
+        fake = {"results": [], "total": 0, "tags": {}}
+        with mock.patch.object(server.tta, "browse", return_value=fake) as b:
+            r = self.client.get("/api/online/tta-browse?tags=Fantasy,Music&page=2")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), fake)
+        b.assert_called_once()
+        self.assertEqual(b.call_args[0][1:], (["Fantasy", "Music"], 2))
+
+    def test_tta_browse_site_down(self):
+        with mock.patch.object(server.tta, "browse", side_effect=server.online_common.SourceError("down")):
+            r = self.client.get("/api/online/tta-browse")
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("error", r.get_json())
+
     def test_archive_files(self):
         with mock.patch.object(archive, "files", return_value=[tta_result()]) as f:
             r = self.client.get("/api/online/archive-files?id=some_item")

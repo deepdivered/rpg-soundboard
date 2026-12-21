@@ -223,3 +223,39 @@ def search(cache_dir, q, page):
         page = 1
     start = (page - 1) * PAGE_SIZE
     return [_to_result(e) for e in out[start:start + PAGE_SIZE]]
+
+
+# the site's own tags, with its stray spellings tidied ("Ambience," and "Scif")
+_TAG_FIX = {"ambience,": "Ambience", "scif": "Sci-Fi"}
+
+
+def _tags(e):
+    out = []
+    for t in e.get("tags") or []:
+        t = _TAG_FIX.get(t.strip().lower(), t.strip().rstrip(","))
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def browse(cache_dir, tags, page):
+    """The whole collection, newest first, optionally only tracks having every tag in `tags`.
+
+    Returns {"results": [...20 per page], "total": n matching, "tags": {tag: count in the whole collection}}.
+    """
+    import time
+    want = {t.strip().lower() for t in (tags or []) if isinstance(t, str) and t.strip()}
+    entries = sorted(catalog(cache_dir, time.time()), key=lambda e: e["num"], reverse=True)
+    counts, hits = {}, []
+    for e in entries:
+        tg = _tags(e)
+        for t in tg:
+            counts[t] = counts.get(t, 0) + 1
+        if want <= {t.lower() for t in tg}:
+            hits.append(e)
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
+    start = (page - 1) * PAGE_SIZE
+    return {"results": [_to_result(e) for e in hits[start:start + PAGE_SIZE]], "total": len(hits), "tags": counts}

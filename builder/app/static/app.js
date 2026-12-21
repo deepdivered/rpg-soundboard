@@ -614,6 +614,65 @@ function FindOnline(container, opts = {}) {
     h("span", { class: "small" }, "YouTube and SoundCloud rarely list a license, so they mostly show under Show all."));
 
   // --- save: where to put it is asked on each Save (setting / type / folder)
+  // --- browse Tabletop Audio: the whole collection, newest first, filtered by its tags
+  const browseBtn = h("button", { class: "fo-browsebtn" }, "📚 Browse Tabletop Audio");
+  const browseBox = h("div", { class: "fo-browse hidden" });
+  const BROWSE_GROUPS = [["Setting", ["Fantasy", "Historical", "Horror", "Sci-Fi", "Modern", "Nature"]], ["Kind", ["Ambience", "Music"]]];
+  const browseSel = { Setting: "", Kind: "" };
+  const browseChips = {};
+  const browseStatus = h("div", { class: "small" });
+  const browseList = h("div");
+  const browseMore = h("button", { class: "hidden" }, "More");
+  let browsePage = 1, browseToken = 0, browseBuilt = false;
+  function buildBrowse() {
+    browseBuilt = true;
+    const rows = BROWSE_GROUPS.map(([group, tags]) => {
+      const row = h("div", { class: "fo-chips" }, h("span", { class: "fo-chiplab" }, group));
+      for (const t of ["", ...tags]) {
+        const chip = h("button", { class: "fo-chip" + (t === "" ? " on" : "") }, t || "All");
+        chip.onclick = () => {
+          browseSel[group] = t;
+          for (const c of row.querySelectorAll(".fo-chip")) c.classList.toggle("on", c === chip);
+          loadBrowse(1);
+        };
+        browseChips[group + "/" + t] = chip;
+        row.append(chip);
+      }
+      return row;
+    });
+    browseMore.onclick = () => loadBrowse(browsePage + 1);
+    browseBox.append(h("div", { class: "fo-plab" }, "Tabletop Audio, newest first"), ...rows, browseStatus, browseList, browseMore);
+  }
+  async function loadBrowse(page) {
+    const my = ++browseToken;
+    const tags = Object.values(browseSel).filter(Boolean);
+    browseMore.classList.add("hidden");
+    browseStatus.className = "small"; browseStatus.textContent = "Loading…";
+    if (page === 1) { FoPlayer.stopWithin(browseList); browseList.innerHTML = ""; }
+    let d;
+    try { d = await api("/api/online/tta-browse?tags=" + encodeURIComponent(tags.join(",")) + "&page=" + page); } catch (e) {
+      if (my !== browseToken) return;
+      browseStatus.className = "small bad"; browseStatus.textContent = e.message; return;
+    }
+    if (my !== browseToken) return;
+    browsePage = page;
+    for (const [key, chip] of Object.entries(browseChips)) {
+      const t = key.split("/")[1];
+      if (t && d.tags && typeof d.tags[t] === "number") chip.textContent = t + " (" + d.tags[t] + ")";
+    }
+    for (const r of d.results || []) browseList.append(...resultRow(r, false));
+    browseStatus.textContent = d.total ? d.total + " track" + (d.total === 1 ? "" : "s") + (tags.length ? " (" + tags.join(" + ") + ")" : "") : "Nothing with those tags.";
+    browseMore.classList.toggle("hidden", page * FO_PAGE >= (d.total || 0));
+  }
+  function showBrowse(on) {
+    FoPlayer.stop();
+    browseBox.classList.toggle("hidden", !on);
+    results.classList.toggle("hidden", on);
+    browseBtn.textContent = on ? "✖ Close browse" : "📚 Browse Tabletop Audio";
+    if (on && !browseBuilt) { buildBrowse(); loadBrowse(1); }
+  }
+  browseBtn.onclick = () => showBrowse(browseBox.classList.contains("hidden"));
+
   const saveMsg = h("div", { class: "small" });
   const saveBar = h("div", { class: "fo-panel fo-savebar hidden" });
   const useTick = h("input", { type: "checkbox", checked: true });
@@ -623,7 +682,7 @@ function FindOnline(container, opts = {}) {
   const results = h("div", { class: "fo-results" });
   container.innerHTML = "";
   container.append(h("div", { class: "fo" },
-    h("div", { class: "fo-bar" }, qIn, goBtn), srcRow, freeRow, saveMsg, saveBar, msg, results));
+    h("div", { class: "fo-bar" }, qIn, goBtn), h("div", { class: "fo-browserow" }, browseBtn), srcRow, freeRow, saveMsg, saveBar, msg, results, browseBox));
 
   function fillOptions(sel, values, want) {
     sel.innerHTML = "";
@@ -743,6 +802,7 @@ function FindOnline(container, opts = {}) {
     const srcs = chosenSources();
     if (!srcs.length) { msg.textContent = "Tick at least one place to search."; return; }
     msg.textContent = "";
+    if (!browseBox.classList.contains("hidden")) showBrowse(false);
     FoPlayer.stop();
     last = { q, free: freeRadio.checked };
     const my = ++token;

@@ -84,6 +84,36 @@ class SearchTests(unittest.TestCase):
             self.assertEqual([r["title"] for r in tta.search(self.tmp, "sci-fi", 1)], ["Forest: Night"])
             self.assertEqual([r["title"] for r in tta.search(self.tmp, "Forest:", 1)], ["Forest: Night"])
 
+    def _browse_entries(self):
+        return [{"num": n, "title": t, "tags": tags, "mp3": "https://sounds.tabletopaudio.com/%d.mp3" % n}
+                for n, t, tags in ((1, "Old Keep", ["Fantasy", "Ambience"]),
+                                   (2, "Space Bar", ["Sci-Fi", "Music"]),
+                                   (3, "Elf Song", ["Fantasy", "Music"]),
+                                   (4, "Odd One", ["Ambience,", "Scif"]))]
+
+    def test_browse_newest_first_with_tag_counts(self):
+        with mock.patch.object(tta, "catalog", return_value=self._browse_entries()):
+            b = tta.browse(self.tmp, [], 1)
+        self.assertEqual([r["title"] for r in b["results"]], ["Odd One", "Elf Song", "Space Bar", "Old Keep"])
+        self.assertEqual(b["total"], 4)
+        # stray tag spellings on the site are tidied up
+        self.assertEqual(b["tags"], {"Fantasy": 2, "Sci-Fi": 2, "Ambience": 2, "Music": 2})
+
+    def test_browse_by_tags_needs_all_of_them(self):
+        with mock.patch.object(tta, "catalog", return_value=self._browse_entries()):
+            self.assertEqual([r["title"] for r in tta.browse(self.tmp, ["Fantasy"], 1)["results"]], ["Elf Song", "Old Keep"])
+            self.assertEqual([r["title"] for r in tta.browse(self.tmp, ["fantasy", "music"], 1)["results"]], ["Elf Song"])
+            self.assertEqual([r["title"] for r in tta.browse(self.tmp, ["Sci-Fi"], 1)["results"]], ["Odd One", "Space Bar"])
+            self.assertEqual(tta.browse(self.tmp, ["Nope"], 1)["results"], [])
+
+    def test_browse_pages_of_20(self):
+        many = [{"num": n, "title": "T%d" % n, "tags": ["Music"], "mp3": "https://sounds.tabletopaudio.com/%d.mp3" % n}
+                for n in range(1, 46)]
+        with mock.patch.object(tta, "catalog", return_value=many):
+            self.assertEqual(len(tta.browse(self.tmp, [], 1)["results"]), 20)
+            self.assertEqual(len(tta.browse(self.tmp, [], 3)["results"]), 5)
+            self.assertEqual(tta.browse(self.tmp, [], "x")["results"][0]["title"], "T45")
+
     def test_search_all_words_needed_and_empty(self):
         self.assertEqual(self._search("inner dragon"), [])
         self.assertEqual(len(self._search("")), 5)

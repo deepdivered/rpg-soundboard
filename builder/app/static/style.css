@@ -111,6 +111,13 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
 /* Find sounds online (picker tab and Find sounds screen) */
 .fo { max-width:900px; }
 .fo-bar { display:flex; gap:8px; margin:8px 0; }
+.fo-browserow { margin:4px 0 8px; }
+.fo-browsebtn { min-height:40px; }
+.fo-browse { margin:8px 0; }
+.fo-chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }
+.fo-chiplab { flex:0 0 64px; color:var(--muted, #aaa); }
+.fo-chip { min-height:36px; padding:4px 10px; border-radius:18px; }
+.fo-chip.on { background:var(--accent, #7c5cff); color:#fff; border-color:transparent; }
 .fo-bar .fo-q { flex:1; min-width:0; font-size:15px; padding:8px 9px; }
 .fo-srcs, .fo-free { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; margin:6px 0; }
 .fo-src.off { opacity:.55; }
