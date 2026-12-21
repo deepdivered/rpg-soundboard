@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundboard builder</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="noprint">
+  <div class="brand">Soundboard builder</div>
+  <div id="buildName" class="buildname"></div>
+  <nav id="tabs">
+    <button data-tab="builds">Builds</button>
+    <button data-tab="board">Board</button>
+    <button data-tab="options">Options</button>
+    <button data-tab="sim">Simulator</button>
+    <button data-tab="labels">Labels</button>
+    <button data-tab="export">Export</button>
+  </nav>
+  <div id="saveState" class="savestate"></div>
+</header>
+
+<main>
+  <!-- 1. Builds -->
+  <section id="tab-builds" class="tab">
+    <div class="row">
+      <h2>Saved builds</h2>
+      <button id="newBuild" class="primary">+ New build</button>
+    </div>
+    <table class="list" id="buildList"></table>
+    <p class="hint">A build is one setup of the board: every button, sound and option. Builds are saved on hal9000.
+      "Download" makes the zip (converts the sounds) and downloads it.</p>
+  </section>
+
+  <!-- 2. Board -->
+  <section id="tab-board" class="tab">
+    <div class="row">
+      <div id="bankTabs" class="banktabs"></div>
+      <div class="meter" id="boardMeter"></div>
+    </div>
+    <div class="boardwrap">
+      <div>
+        <div id="grid" class="grid"></div>
+        <p class="hint">Click a button to set it up. Drag one button onto another to swap them.
+          Button 1 is top left; row 2 starts at 9.</p>
+      </div>
+      <div id="editor" class="editor"></div>
+    </div>
+  </section>
+
+  <!-- 3. Options -->
+  <section id="tab-options" class="tab">
+    <h2>Options</h2>
+    <div class="cols">
+      <div><h3>Features (on / off)</h3><div id="optSwitches"></div></div>
+      <div><h3>Levels and timing</h3><div id="optSettings"></div></div>
+      <div>
+        <h3>Default colors</h3><div id="optColors"></div>
+        <h3>Welcome sound</h3><div id="optWelcome"></div>
+        <h3>Sound format</h3><div id="optExport"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Simulator -->
+  <section id="tab-sim" class="tab">
+    <div class="row">
+      <h2>Simulator</h2>
+      <div id="simStatus" class="hint"></div>
+    </div>
+    <div class="simwrap">
+      <div id="simBoard" class="simboard"></div>
+      <div class="simside">
+        <div>Bank: <b id="simBank">1</b> &nbsp; Volume: <b id="simVol"></b></div>
+        <div id="simNow" class="simnow"></div>
+        <button id="simReset">Reset (power off and on)</button>
+        <p class="hint">Click or tap buttons like on the board. Hold an effect to loop it; hold-to-play and
+          push-to-duck work while you hold. It plays the converted (board-format) sounds, so it's close to the
+          board but not exact (timing and loudness differ a little).</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Labels -->
+  <section id="tab-labels" class="tab">
+    <div class="row noprint">
+      <h2>Labels</h2>
+      <label>Bank <select id="labBank"></select></label>
+      <label><input type="checkbox" id="labFrame" checked> Cut-out frame</label>
+      <label><input type="checkbox" id="labCaps"> 10 mm caps sheet</label>
+      <label><input type="checkbox" id="labMirror"> Mirror caps (print on back of clear sheet)</label>
+      <label><input type="checkbox" id="labColor" checked> Color edges</label>
+      <button id="labPrint" class="primary">Print</button>
+    </div>
+    <p class="hint noprint">Print at <b>100% / Actual size</b> (not "fit to page"), then check the 100 mm ruler
+      with a real ruler. Frame: 15 mm button pitch, 10.5 mm holes over 10 mm keys, 120 x 60 mm key grid.
+      Cut along the outline and the holes. Labels sit under each hole.</p>
+    <div id="labelPages" class="labelpages"></div>
+  </section>
+
+  <!-- 6. Export -->
+  <section id="tab-export" class="tab">
+    <div class="row">
+      <h2>Export</h2>
+      <button id="doExport" class="primary">Make zip</button>
+      <a id="dlZip" class="button hidden" href="#">Download zip</a>
+    </div>
+    <div class="meter big" id="exportMeter"></div>
+    <div id="exportReport"></div>
+    <p class="hint">The zip holds soundboard.json, the sounds converted to the board's format (22050 Hz MP3) in
+      <code>samples/</code>, and (if ticked in Options) the board program. Unzip it and copy everything onto the
+      CIRCUITPY drive.</p>
+  </section>
+</main>
+
+<!-- sound picker -->
+<div id="picker" class="modal hidden">
+  <div class="modalbox">
+    <div class="row">
+      <h3>Pick a sound</h3>
+      <button id="pickClose">Close</button>
+    </div>
+    <div class="pickertabs">
+      <button data-ptab="upload" class="on">Upload</button>
+      <button data-ptab="library">Uploaded before</button>
+      <button data-ptab="folder">Server folder</button>
+    </div>
+    <div id="ptab-upload" class="ptab">
+      <div id="dropZone" class="drop">Drop audio files here, or
+        <label class="button">choose files<input type="file" id="fileInput" multiple accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.aif,.aiff" hidden></label>
+      </div>
+      <div id="uploadMsg"></div>
+    </div>
+    <div id="ptab-library" class="ptab hidden"><input id="libFilter" placeholder="Filter"><div id="libList" class="picklist"></div></div>
+    <div id="ptab-folder" class="ptab hidden"><div id="folderPath"></div><div id="folderList" class="picklist"></div></div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

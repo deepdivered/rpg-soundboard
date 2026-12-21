@@ -1,0 +1,115 @@
+"""What the board's code.py understands: options, settings, colors, button types.
+
+Keep this in step with the soundboard.json section of soundboard/NeoTrellis M4/code.py.
+"""
+import re
+
+FORMAT = 1
+BOARD_BYTES = 8 * 1024 * 1024  # NeoTrellis M4: 8 MB flash for CIRCUITPY
+SAMPLE_RATE = 22050
+BITRATE = 128  # kbps, same as converter/make-board-ready.bat
+
+# On/off switches: (key, label, help, default)
+OPTIONS = [
+    ("music_dip", "Music dips under effects",
+     "Music drops to the dip level while a one-shot effect plays.", True),
+    ("fades", "Fades",
+     "Music and scenes fade in and out and crossfade. Off = start and stop at once.", True),
+    ("hold_to_loop", "Hold to loop",
+     "Hold an effect button for the hold time and it loops (yellow). Tap to stop.", True),
+    ("hold_to_play", "Hold to play",
+     "Effects marked 'hold' play only while the button is held.", True),
+    ("shuffle", "Shuffle variants and playlists",
+     "Several sounds on one button play in random order. Off = in order.", True),
+    ("playlists", "Music playlists",
+     "A music button with several sounds plays them one after another.", True),
+    ("scene_random", "Scene random sounds",
+     "Scene sounds set to 'random' replay every few seconds.", True),
+    ("banks", "Sound banks",
+     "Use banks 2 and 3 and the bank button. Off = bank 1 only.", True),
+    ("pulse", "Pulsing lights", "Playing buttons gently pulse.", True),
+    ("idle_dim", "Dim when idle", "Lights dim after the idle time with no presses.", True),
+    ("welcome", "Welcome sound", "Play welcome.mp3 with a light swirl at power-on.", True),
+    ("blink_bad", "Blink bad files", "Buttons whose files can't play blink red.", True),
+]
+
+# Numbers: (key, label, help, default, min, max, step)
+SETTINGS = [
+    ("music_level", "Music volume", "Normal music volume (0-1).", 0.5, 0, 1, 0.05),
+    ("effect_level", "Effect volume", "Normal effect volume (0-1).", 1.0, 0, 1, 0.05),
+    ("duck_share", "Dip level", "Music level while an effect plays (0.4 = 40%).", 0.4, 0, 1, 0.05),
+    ("master_start", "Start volume", "Overall volume at power-on.", 0.8, 0, 1, 0.05),
+    ("master_step", "Volume step", "Change per volume up/down press.", 0.1, 0.05, 0.5, 0.05),
+    ("talk_share", "Talk level", "Everything drops to this while push-to-duck is held.",
+     0.15, 0, 1, 0.05),
+    ("fade_step", "Fade speed", "0.01 = about 1 s fade; 0.005 slower, 0.02 faster.",
+     0.01, 0.002, 0.1, 0.001),
+    ("hold_time", "Hold time (s)", "Seconds to hold an effect before it loops.", 0.6, 0.2, 2, 0.1),
+    ("release_fade", "Release fade", "How fast a hold sound fades when let go.",
+     0.05, 0.005, 1, 0.005),
+    ("effect_voices", "Effects at once", "1-3. Set 1 if playback stutters.", 2, 1, 3, 1),
+    ("brightness", "Brightness", "0.05 dim to 0.3 bright.", 0.1, 0.01, 1, 0.01),
+    ("idle_minutes", "Idle minutes", "Minutes before the lights dim.", 10, 1, 120, 1),
+    ("idle_brightness", "Idle brightness", "Brightness while dimmed.", 0.02, 0, 1, 0.01),
+]
+
+# Default colors per kind: (key, label, default)
+COLORS = [
+    ("effect", "Effect", "ORANGE"), ("music", "Music", "PURPLE"), ("scene", "Scene", "GREEN"),
+    ("stop", "Stop all", "RED"), ("volume", "Volume up/down", "TEAL"), ("duck", "Push-to-duck", "SKY"),
+    ("playing", "Playing", "WHITE"), ("loop", "Looping", "YELLOW"), ("bad_file", "Bad file", "RED"),
+]
+BANK_COLORS = ["GREEN", "BLUE", "PINK"]
+INTRO_SWIRL = ["RED", "GREEN", "BLUE"]
+
+TYPES = [
+    ("effect", "Effect"), ("music", "Music"), ("scene", "Scene"), ("stop", "Stop all"),
+    ("volup", "Volume up"), ("voldown", "Volume down"), ("duck", "Push-to-duck"),
+    ("bank", "Bank switch"),
+]
+SOUND_TYPES = ("effect", "music")
+CONTROL_TYPES = ("stop", "volup", "voldown", "duck", "bank")
+
+
+def read_color_names(path):
+    """NAME -> 0xRRGGBB from color_names.py (simple NAME = 0x... lines)."""
+    names = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"\s*([A-Z][A-Z0-9_]*)\s*=\s*0x([0-9a-fA-F]{6})\b", line)
+                if m:
+                    names[m.group(1)] = int(m.group(2), 16)
+    except OSError:
+        pass
+    return names
+
+
+def default_build(name):
+    return {
+        "format": FORMAT,
+        "name": name,
+        "options": {k: d for k, _, _, d in OPTIONS},
+        "settings": {k: d for k, _, _, d, *_ in SETTINGS},
+        "colors": dict({k: d for k, _, d in COLORS}, bank=list(BANK_COLORS),
+                       intro_swirl=list(INTRO_SWIRL)),
+        "welcome": None,
+        "export": {"stereo": False, "include_code": True},
+        "banks": [{"buttons": {}}],
+    }
+
+
+def spec(color_names):
+    return {
+        "options": [dict(key=k, label=l, help=h, default=d) for k, l, h, d in OPTIONS],
+        "settings": [dict(key=k, label=l, help=h, default=d, min=a, max=b, step=s)
+                     for k, l, h, d, a, b, s in SETTINGS],
+        "colors": [dict(key=k, label=l, default=d) for k, l, d in COLORS],
+        "bank_colors": BANK_COLORS,
+        "types": [dict(key=k, label=l) for k, l in TYPES],
+        "color_names": {k: "#%06x" % v for k, v in color_names.items()
+                        if k not in ("BLACK",)},
+        "board_bytes": BOARD_BYTES,
+        "bitrate": BITRATE,
+        "sample_rate": SAMPLE_RATE,
+    }

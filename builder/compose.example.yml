@@ -1,0 +1,42 @@
+# Copy of the compose file used on hal9000 (/portainer/Files/AppData/Config/soundboard-builder/compose.yml).
+# Paths are relative to that folder, which holds ./repo (this git clone), ./data and ./tailscale.
+# Soundboard builder (Ed's NeoTrellis M4 soundboard). LAN: http://192.168.1.111:8810
+# App source: ./repo/builder (git clone of deepdivered/rpg-soundboard, branch soundboard-fixes)
+name: soundboard-builder
+services:
+  soundboard-builder:
+    build: ./repo/builder
+    image: soundboard-builder:1.0.0
+    container_name: soundboard-builder
+    restart: unless-stopped
+    user: "1000:1000"
+    network_mode: bridge  # docker has no free subnets for a new network on hal9000
+    ports:
+      - "8810:8810"
+    environment:
+      TZ: America/Phoenix
+      DATA_DIR: /data
+      BOARD_DIR: /board
+      SOUND_ROOTS: "Sound folder=/data/sound-folder;Repo samples=/board/samples"
+    volumes:
+      - ./data:/data
+      - "./repo/soundboard/NeoTrellis M4:/board:ro"
+    mem_limit: 1g
+
+  # Tailscale link (same pattern as the app-names sidecars; reuses their saved key file)
+  ts-soundboard:
+    image: tailscale/tailscale:v1.104.7
+    container_name: ts-soundboard
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: file:/run/secrets/tskey
+      TS_HOSTNAME: soundboard
+      TS_USERSPACE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_TAILSCALED_EXTRA_ARGS: --port=0
+    volumes:
+      - ./tailscale/state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+      - /portainer/Files/AppData/Config/app-names/secrets/tskey:/run/secrets/tskey:ro

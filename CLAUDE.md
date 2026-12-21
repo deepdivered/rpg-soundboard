@@ -31,7 +31,13 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - **Lights:** playing buttons pulse (PULSE); board dims after IDLE_MINUTES without presses.
 - **No battery light:** the Trellis M4 can't read a USB power bank's level. Don't fake one.
 
-## Next job: soundboard builder app on hal9000 (plan Ed approved to hand over)
+## soundboard.json (done Dec 2026)
+- code.py reads `soundboard.json` from the CIRCUITPY root (all on/off options, numbers, colors, every button per bank). Missing or broken: falls back to file names, then soundboard.txt. Format and keys: `builder/README.md`. Option switches in code.py: MUSIC_DIP, FADES, HOLD_TO_LOOP, HOLD_TO_PLAY, SHUFFLE, PLAYLISTS, WELCOME, SCENE_RANDOM, BLINK_BAD, USE_BANKS, IDLE_DIM (+ PULSE).
+- Keep `builder/app/boardspec.py` in step with the soundboard.json section of code.py.
+- `builder/tests/board_sim.py` runs code.py with stand-in board modules (reads real MP3 headers) and reports buttons and what played.
+
+## Soundboard builder app (built Dec 2026; this was the plan Ed approved)
+- Source: `builder/` (Flask + waitress + ffmpeg, plain-JS front end). Runs on hal9000 as container `soundboard-builder` from `/portainer/Files/AppData/Config/soundboard-builder/compose.yml`, LAN http://192.168.1.111:8810, Tailscale https://soundboard.tailf9328.ts.net (sidecar `ts-soundboard`). Data in that folder's `data/`. Uses the default bridge network (docker has no free subnets on hal9000).
 - **Board side:** code.py reads one `soundboard.json` (all on/off options + what each button does). If it's missing, fall back to file names, then soundboard.txt. Keep file names working.
 - **Every feature becomes an on/off option** in the app (dip, fades, hold to loop, pulse, dimming, banks, etc.).
 - **Six screens:**
@@ -44,6 +50,7 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - **Label sizes (Adafruit spec, product 4021 / 3938):** keys 10 x 10 mm, 15 mm center-to-center (5 mm gaps), key grid 120 x 60 mm (two 60 x 60 mm 4x4 keypads; board 120 x 62 mm). Frame holes about 10.5 mm. Text in the 5 mm strips is tiny, so also offer 10 mm caps printable on clear sheets.
 - **Server:** its own new container with ffmpeg inside, on a free port, own data folder, opened by a Tailscale link like Ed's other apps. Back things up first. Don't touch protected containers (ubooquity-companion, Ubooquity, caddy). Follow Ed's hal9000 change recipe.
 - **Deferred:** icons on labels (text only first); sending files straight to the board (it plugs into Ed's laptop, so download the zip).
+- Exports reuse one MP3 when the same sound is on two buttons (saves space); the file-name fallback then misses the second button. The export report says so.
 
 ## Not tested yet
 All code.py logic was tested only with stand-in (fake) board modules in Python, never on the real NeoTrellis M4. Watch for: stutter with 3 MP3 voices (set EFFECT_VOICES = 1), memory, `MixerVoice.loop` setter on Ed's CircuitPython version (code falls back to restarting the sound as a loop), and the .bat on real Windows.

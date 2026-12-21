@@ -135,6 +135,10 @@ Each time: choose **Tools > Apply Macro > Soundboard**, pick **Files...**, and s
 
 If you want an intro with a swirling light effect, put **welcome.mp3** in the root directory. Any MP3 format works for this one. Press any button to skip it.
 
+### Soundboard builder app (easiest)
+
+Ed's builder app on hal9000 (http://192.168.1.111:8810, or https://soundboard.tailf9328.ts.net on Tailscale) sets up every button, color, volume and option on screen, plays the board in the browser, prints true-size labels, and makes one zip to copy onto CIRCUITPY. The zip holds **soundboard.json**, which the board reads first. Without soundboard.json the board uses the file names below, then soundboard.txt. See **builder/README.md**.
+
 ### Changing a sound (easy way)
 
 Name each MP3 in **/samples** with its button number first, **01** to **32**. Button 01 is top left, then left to right, top row first (row 2 starts at 09).

@@ -1,0 +1,77 @@
+# Soundboard builder
+
+A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without renaming files.
+
+- LAN: http://192.168.1.111:8810
+- Tailscale: https://soundboard.tailf9328.ts.net
+
+## Screens
+
+1. **Builds** – saved builds. Open, copy, rename, delete (moved to `data/trash`), download the zip.
+2. **Board** – the 4 x 8 grid, with bank tabs (up to 3). Click a button to set its type (effect, music,
+   scene, stop, volume up/down, push-to-duck, bank), label, color, volume, loop / hold, and its sounds.
+   Sounds come from an upload, from earlier uploads, or from a folder on the server. Several sounds on an
+   effect = a random one each press; on music = a playlist. Drag a button onto another to swap them.
+3. **Options** – an on/off switch for every feature, all levels and timings, default colors, the welcome
+   sound, mono/stereo, and whether the zip includes the board program.
+4. **Simulator** – the board in the browser, playing the converted sounds. Close to the board, not exact.
+5. **Labels** – true-size print page: a cut-out frame (15 mm pitch, 10.5 mm holes, 120 x 60 mm key grid)
+   with each label under its hole, and an optional 10 mm caps sheet (text only). Print at 100 %.
+6. **Export** – converts every sound to 22050 Hz 128 kbps MP3 (mono, or stereo for CircuitPython < 10)
+   and makes one zip: `soundboard.json`, `samples/…`, optional `welcome.mp3`, and (optional)
+   `code.py`, `color_names.py`, `lib/`. Warns past the board's 8 MB.
+
+## soundboard.json
+
+`code.py` reads it from the CIRCUITPY root. If it's missing or broken the board falls back to the
+file-name rules, then `soundboard.txt`. Exported file names also follow the file-name rules, so a zip
+still mostly works without the json.
+
+```json
+{
+ "format": 1, "name": "Game night",
+ "options":  {"music_dip": true, "fades": true, "hold_to_loop": true, "hold_to_play": true,
+              "shuffle": true, "playlists": true, "scene_random": true, "banks": true,
+              "pulse": true, "idle_dim": true, "welcome": true, "blink_bad": true},
+ "settings": {"music_level": 0.5, "effect_level": 1.0, "duck_share": 0.4, "master_start": 0.8,
+              "master_step": 0.1, "talk_share": 0.15, "fade_step": 0.01, "hold_time": 0.6,
+              "release_fade": 0.05, "effect_voices": 2, "brightness": 0.1, "idle_minutes": 10,
+              "idle_brightness": 0.02},
+ "colors":   {"effect": "ORANGE", "music": "PURPLE", "scene": "GREEN", "stop": "RED",
+              "volume": "TEAL", "duck": "SKY", "playing": "WHITE", "loop": "YELLOW",
+              "bad_file": "RED", "bank": ["GREEN", "BLUE", "PINK"], "intro_swirl": ["RED", "GREEN", "BLUE"]},
+ "banks": [
+  {"buttons": [
+    {"button": 1, "type": "effect", "label": "Dragon", "color": "RED", "volume": 80, "hold": false,
+     "files": ["01 dragon vol80 RED.mp3"]},
+    {"button": 9, "type": "music", "label": "Tavern", "loop": true, "files": ["09 bgm_tavern loop.mp3"]},
+    {"button": 17, "type": "scene", "label": "Storm", "color": "#123456", "sounds": [
+      {"file": "rain.mp3", "volume": 40, "mode": "loop"},
+      {"file": "thunder.mp3", "volume": 90, "mode": "random", "min": 20, "max": 60}]},
+    {"button": 32, "type": "stop"}
+  ]}
+ ]
+}
+```
+
+- File paths are inside `/samples` (with several banks the app uses `bank1/`, `bank2/`, `bank3/`).
+- Colors: a name from `color_names.py` or `#rrggbb`. Missing values use the defaults in `code.py`.
+- Types: `effect`, `music`, `scene`, `stop`, `volup`, `voldown`, `duck`, `bank`.
+
+## Server layout (hal9000)
+
+`/portainer/Files/AppData/Config/soundboard-builder/`
+- `compose.yml` – the app container `soundboard-builder` (image `soundboard-builder:1.0.0`, built from
+  `repo/builder`) and the Tailscale sidecar `ts-soundboard` (reuses the app-names key file).
+- `repo/` – this git clone (branch `soundboard-fixes`). The board files are mounted read-only into the app.
+- `data/` – `builds/`, `library/` (uploads), `cache/` (converted MP3s), `exports/`, `trash/`,
+  `sound-folder/` (drop your own sounds here to pick them in the app).
+
+Update after a `git pull`: `sudo docker compose -f compose.yml up -d --build soundboard-builder`.
+
+## Tests
+
+`tests/board_sim.py` runs the board's `code.py` on a normal computer with stand-in board modules and
+reports which setup it used, every button, and what played:
+
+    python3 builder/tests/board_sim.py <unzipped export folder> --cp 10 --press "2:1,3:9,5:17:hold"
