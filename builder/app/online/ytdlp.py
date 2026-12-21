@@ -248,7 +248,8 @@ def _map(site, entry):
     )
 
 
-# words that already say what kind of audio is wanted; without one, YouTube searches get " sound" added
+# words that already say what kind of audio is wanted; without one, YouTube searches get " sound"
+# and SoundCloud " sound effect" added
 _KIND_WORDS = {"sound", "sounds", "sfx", "effect", "effects", "ambience", "ambient", "ambiance", "music",
                "song", "songs", "soundtrack", "ost", "asmr", "noise", "noises", "audio"}
 
@@ -262,8 +263,9 @@ def search(data_dir, site, q, page):
     q = re.sub(r"\s+", " ", _CTRL.sub(" ", q or "")).strip()
     if not q:
         return []
-    if site == "youtube" and not (set(re.findall(r"[a-z]+", q.lower())) & _KIND_WORDS):
-        q += " sound"  # "dragon roar" finds music videos and talk; "dragon roar sound" finds the sound
+    if not (set(re.findall(r"[a-z]+", q.lower())) & _KIND_WORDS):
+        # "dragon roar" finds music videos and game songs; adding these words finds the sound
+        q += " sound" if site == "youtube" else " sound effect"
     size = SITES[site].get("page_size", PAGE_SIZE)
     count = size * page
     args = binary(data_dir) + ["--flat-playlist", "-J", "--no-warnings", "--", "%s%d:%s" % (prefix, count, q)]

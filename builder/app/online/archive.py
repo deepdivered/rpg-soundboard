@@ -79,12 +79,19 @@ def _json(raw, what):
         raise SourceError("Internet Archive gave an answer we could not read")
 
 
+# Only items tagged as sound effects / ambience / field recordings. Without this, most hits are
+# podcasts, radio shows and music albums.
+SOUND_FILTER = ('(subject:"sound effects" OR subject:"sound effect" OR subject:sfx OR subject:ambience '
+                'OR subject:ambient OR subject:"field recording" OR subject:"field recordings" '
+                'OR title:"sound effects" OR title:sfx)')
+
+
 def search(q, free_only, page):
     """Up to 20 audio items for a query (one result per item; use files() to list its sounds)."""
     words = re.sub(r"\s+", " ", _ODD_QUERY_CHARS.sub(" ", q or "")).strip()
     if not words:
         return []
-    query = "(%s) AND mediatype:audio" % words
+    query = "(%s) AND mediatype:audio AND %s" % (words, SOUND_FILTER)
     if free_only:
         query += " AND licenseurl:*creativecommons*"
     params = [("q", query), ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"),

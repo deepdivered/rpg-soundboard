@@ -22,7 +22,9 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
 3. **Find sounds** – search Tabletop Audio, Freesound, Internet Archive, YouTube and SoundCloud at once.
    ▶ plays a sample (straight from the site, a YouTube player, or streamed through the server; on an Internet
    Archive collection it plays the first sound inside, and **📂 Files** lists them all). YouTube searches get
-   the word "sound" added unless the search already says sound, music, ambience, sfx and the like;
+   the word "sound" added and SoundCloud searches "sound effect", unless the search already says sound, music,
+   ambience, sfx and the like. Internet Archive only shows items tagged as sound effects, ambience or field
+   recordings (otherwise it is mostly podcasts and albums);
    **💾 Save** puts it where the **Save to** bar points (Setting, Type, and a Folder: one already there, or
    **➕ New folder…**); **Save as…** asks for a place for just that sound. Either way it goes into the sound
    library as an MP3

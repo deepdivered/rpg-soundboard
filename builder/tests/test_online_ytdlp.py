@@ -78,13 +78,17 @@ class SearchTests(unittest.TestCase):
             res, call = self._search(q=q)
             self.assertIn("ytsearch20:" + q, call[0][0], q)
 
-    def test_soundcloud_gets_no_extra_word(self):
+    def test_soundcloud_adds_sound_effect(self):
         res, call = self._search(site="soundcloud", q="dragon")
-        self.assertIn("scsearch10:dragon", call[0][0])
+        self.assertIn("scsearch10:dragon sound effect", call[0][0])
+
+    def test_soundcloud_keeps_query_that_says_what_it_is(self):
+        res, call = self._search(site="soundcloud", q="tavern ambience")
+        self.assertIn("scsearch10:tavern ambience", call[0][0])
 
     def test_search_soundcloud_command(self):
         res, call = self._search(site="soundcloud", q="rain")
-        self.assertIn("scsearch10:rain", call[0][0])  # SoundCloud pages are 10
+        self.assertIn("scsearch10:rain sound effect", call[0][0])  # SoundCloud pages are 10
 
     def test_search_maps_youtube(self):
         res, call = self._search()

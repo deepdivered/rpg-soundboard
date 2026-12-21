@@ -29,6 +29,13 @@ class SearchTests(unittest.TestCase):
             res = archive.search(q, free_only, page)
         return res, g
 
+    def test_search_only_sound_effects_and_ambience(self):
+        res, g = self._search()
+        url = unquote(g.call_args[0][0].replace("+", " "))
+        self.assertIn('subject:"sound effects"', url)
+        self.assertIn("subject:ambience", url)
+        self.assertIn('subject:"field recording"', url)
+
     def test_search_query(self):
         res, g = self._search(free_only=True, page=2)
         url = unquote(g.call_args[0][0].replace("+", " "))
