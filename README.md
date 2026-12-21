@@ -142,10 +142,13 @@ Name each MP3 in **/samples** with its button number first, **01** to **32**. Bu
 - **Change a sound:** delete the old file for that button and copy in the new one with the same number, like **05 dragon roar.mp3**.
 - **Button color:** put a color name in the name, like **05 RED dragon roar.mp3**. Without one, effects are orange and music is purple. Colors are listed in **color_names.py**.
 - **Music:** put **bgm_** in the name, like **29 bgm_tavern loop.mp3**. Add the word **loop** to repeat it. Music fades in, fades out when stopped, and crossfades when you switch.
+- **Music playlist:** give a music button several files with no **loop** in their names, like **28 bgm_battle 1.mp3**, **28 bgm_battle 2.mp3**. They play one after another in shuffled order until you press the button again.
 - **Random variety:** give several files the same number, like **05 roar 1.mp3**, **05 roar 2.mp3**, **05 roar 3.mp3**. Each press plays a different one.
 - **Button volume:** add **vol** and a number from 0 to 100, like **29 bgm_storm loop vol80.mp3**. That button always plays at that volume.
 - **Scenes:** one button that starts up to 3 sounds at once, each with its own volume and loop setting. See below.
-- **Stop-all button:** make an empty text file named with a number and the word stop, like **32 stop.txt**. Pressing it fades out the music and stops every effect.
+- **Stop-all button:** make an empty text file named with a number and the word stop, like **32 stop.txt**. Pressing it fades out everything.
+- **Volume buttons:** empty text files **30 volup.txt** and **29 voldown.txt** (any numbers) turn the overall volume up or down. Each press is 10%.
+- **Bank button:** an empty text file like **25 bank.txt** switches between sound banks. See below.
 
 #### Scenes
 
@@ -157,9 +160,19 @@ crowd chatter.mp3, 40, loop
 door creak.mp3, 90, once
 ```
 
-Each line is: the MP3's file name in **/samples**, its volume from 0 to 100, then **loop** or **once**. The files don't need a button number, so sounds used only in scenes can have plain names.
+Each line is: the MP3's file name in **/samples**, its volume from 0 to 100, then **loop**, **once**, or **random** with a time range in seconds. A line like **thunder.mp3, 80, random 20-60** plays thunder every 20 to 60 seconds while the scene is on. Random sounds need a free voice, so a scene with random sounds should have 2 or fewer other sounds. The files don't need a button number, so sounds used only in scenes can have plain names.
 
 Pressing a scene button fades out whatever is playing and fades the scene's sounds in. Press it again, or the stop-all button, to fade the scene out. You can still play effects over a scene. Scene buttons are green unless the name has a color word.
+
+#### Sound banks
+
+Banks give you up to 3 sets of 32 sounds. Make folders **/samples/bank1**, **/samples/bank2** and **/samples/bank3**, and put numbered files in each the same way. Files right in **/samples** (like the stop, volume and bank buttons) show in every bank, unless a bank has its own file for that number.
+
+Press the bank button to move to the next bank. Its light shows which bank you're on: green for bank 1, blue for bank 2, pink for bank 3. Sounds that are playing keep playing when you switch.
+
+#### Lights
+
+Playing buttons gently pulse. After 10 minutes with no presses, the board dims its lights, and any press brings them back. Both can be changed in the settings at the top of **code.py** (**PULSE**, **IDLE_MINUTES**).
 
 The board restarts by itself when you copy files to it, so new sounds work right away. Once any file starts with a number, **soundboard.txt** is ignored. If no file does, the board uses **soundboard.txt** as below.
 
@@ -246,12 +259,7 @@ BLACK = 0x000000
 
 ## 4. Soundboard code
 
-**code.py** is the brains of the soundboard. You can change the settings at the top:
-
-- **MUSIC_LEVEL**: normal music volume, 0.5 now. Set it to 1.0 for full volume.
-- **DUCK_SHARE**: how far the music dips while an effect plays (0.4 means it drops to 40%, then fades back).
-- **EFFECT_VOICES**: how many effects can play at once (2). Set it to 1 if playback stutters.
-- **HOLD_TIME**: how long to hold an effect button to loop it (0.6 seconds).
+**code.py** is the brains of the soundboard. The section at the top marked **SETTINGS YOU CAN CHANGE** has every setting you can edit, each with a note on what it does and values to try: volumes, how far music dips, fade speed, how many effects play at once, hold time, lights, colors and bank colors.
 
 ## 5. Ready to use
 
