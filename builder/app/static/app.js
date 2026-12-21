@@ -696,13 +696,27 @@ const Sim = (() => {
     const el = $("#simBoard"); el.innerHTML = ""; keys = [];
     for (let n = 1; n <= 32; n++) {
       const k = h("div", { class: "simkey" });
+      // Phones only allow sound to start when the finger lifts (pointerup), not on touch-down.
+      // So while sound is still locked, a tap is held back and played on lift, after unlocking.
+      let held = false;
       const down = (e) => {
         e.preventDefault();
-        if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started";
+        if (ctx.state !== "running") { held = true; k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "turning sound on…"; ctx.resume(); return; }
+        k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started";
         const kind = (B([cur, n]) || {}).type;
         const did = { bank: "switched bank", stop: "stopped everything", volup: "volume up", voldown: "volume down", duck: "talk level while held" }[kind];
         press(n, true); if (did) diag.result = did; };
-      const up = (e) => { if (e && e.type === "pointercancel") diag.result += ", then cancelled"; k.classList.remove("down"); press(n, false); };
+      const up = (e) => {
+        k.classList.remove("down");
+        if (held) {
+          held = false;
+          if (e && e.type === "pointercancel") return;
+          ctx.resume().then(() => { press(n, true); press(n, false); if (diag.result === "turning sound on…") diag.result = "playing"; });
+          return;
+        }
+        if (e && e.type === "pointercancel") diag.result += ", then cancelled";
+        press(n, false);
+      };
       k.addEventListener("pointerdown", (e) => { try { k.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ } down(e); });
       k.addEventListener("pointerup", up); k.addEventListener("pointercancel", up);
       el.append(k); keys.push(k);
@@ -736,6 +750,7 @@ const Sim = (() => {
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
   $("#simReset").onclick = () => { reset(); drawBoard(); };
+  ["pointerup", "touchend", "click", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (ctx && ctx.state !== "running") ctx.resume(); }, { capture: true, passive: true }));
   return { open, reset, preload, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
 })();
 
