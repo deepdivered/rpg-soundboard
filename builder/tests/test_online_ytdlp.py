@@ -212,61 +212,143 @@ class DownloadTests(unittest.TestCase):
                 ytdlp.download("/x", "youtube", "vyg5jJrZ42s", "/tmp/never.mp3", lambda p: None)
         popen.assert_not_called()
 
+    def _fake(self, lines, code=0, make=None, killed=None):
+        class FakeProc:
+            pid = None
+
+            def __init__(self, args, **kw):
+                FakeProc.args, FakeProc.kw = args, kw
+                outdir = os.path.dirname(args[args.index("-o") + 1].replace("%%", "%"))
+                FakeProc.outdir = outdir
+                for n in (make or []):
+                    touch(os.path.join(outdir, n))
+                self.stdout = iter(lines)
+
+            def wait(self, timeout=None):
+                return code
+
+            def poll(self):
+                return code
+
+            def kill(self):
+                if killed is not None:
+                    killed.append(1)
+        return FakeProc
+
     def test_download_runs_and_reports_progress(self):
         info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
         with tempfile.TemporaryDirectory() as d:
             dest = os.path.join(d, "a 100%.mp3")
-
-            class FakeProc:
-                def __init__(self, args, **kw):
-                    FakeProc.args = args
-                    FakeProc.kw = kw
-                    self.stdout = iter(["download: 10.0%\n", "download: 100.0%\n"])
-                    self.returncode = 0
-
-                def wait(self, timeout=None):
-                    touch(dest)
-                    return 0
-
-                def kill(self):
-                    pass
-
             seen = []
+            fp = self._fake(["download: 10.0%\n", "download: 100.0%\n"], make=["audio.mp3", "audio.webm"])
             with mock.patch.object(ytdlp, "info", return_value=info), \
-                    mock.patch.object(ytdlp.subprocess, "Popen", FakeProc):
+                    mock.patch.object(ytdlp.subprocess, "Popen", fp):
                 ytdlp.download(d, "soundcloud", "wolfbravery/tavern-ambience", dest, seen.append)
-            args = FakeProc.args
+            args = fp.args
             self.assertIsInstance(args, list)
-            self.assertFalse(FakeProc.kw.get("shell"))
-            self.assertLess(args.index("--"), len(args) - 1)
-            self.assertEqual(args[-1], "https://soundcloud.com/wolfbravery/tavern-ambience")
+            self.assertFalse(fp.kw.get("shell"))
+            self.assertTrue(fp.kw["start_new_session"])
+            self.assertEqual(fp.kw["errors"], "replace")
+            self.assertEqual(args[-2:], ["--", "https://soundcloud.com/wolfbravery/tavern-ambience"])
             self.assertIn("mp3", args)
-            self.assertIn("a 100%%.%(ext)s", " ".join(args))
             self.assertEqual(seen[-1], 100.0)
-            self.assertTrue(os.path.exists(dest))
+            self.assertEqual(os.listdir(d), ["a 100%.mp3"])
 
-    def test_download_failure_leaves_nothing(self):
+    def test_dest_without_mp3_extension(self):
         info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
         with tempfile.TemporaryDirectory() as d:
-            dest = os.path.join(d, "x.mp3")
-
-            class FakeProc:
-                def __init__(self, args, **kw):
-                    touch(os.path.join(d, "x.webm.part"))
-                    touch(os.path.join(d, "x.webm"))
-                    self.stdout = iter(["ERROR: Video unavailable\n"])
-
-                def wait(self, timeout=None):
-                    return 1
-
-                def kill(self):
-                    pass
-
+            dest = os.path.join(d, ".part-job7")
+            fp = self._fake([], make=["audio.mp3"])
             with mock.patch.object(ytdlp, "info", return_value=info), \
-                    mock.patch.object(ytdlp.subprocess, "Popen", FakeProc):
+                    mock.patch.object(ytdlp.subprocess, "Popen", fp):
+                ytdlp.download(d, "youtube", "vyg5jJrZ42s", dest, lambda p: None)
+            self.assertEqual(os.listdir(d), [".part-job7"])
+
+    def test_neighbour_files_survive(self):
+        info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
+        for ok in (True, False):
+            with tempfile.TemporaryDirectory() as d:
+                touch(os.path.join(d, "Tavern.wav"))
+                touch(os.path.join(d, "Tavern.mp3.bak"))
+                dest = os.path.join(d, "Tavern.mp3")
+                fp = self._fake(["ERROR: nope\n"] if not ok else [], code=0 if ok else 1,
+                                make=["audio.mp3"] if ok else ["audio.webm.part"])
+                with mock.patch.object(ytdlp, "info", return_value=info), \
+                        mock.patch.object(ytdlp.subprocess, "Popen", fp):
+                    if ok:
+                        ytdlp.download(d, "youtube", "vyg5jJrZ42s", dest, lambda p: None)
+                    else:
+                        with self.assertRaises(SourceError):
+                            ytdlp.download(d, "youtube", "vyg5jJrZ42s", dest, lambda p: None)
+                names = sorted(os.listdir(d))
+                self.assertIn("Tavern.wav", names)
+                self.assertIn("Tavern.mp3.bak", names)
+                self.assertEqual("Tavern.mp3" in names, ok)
+                self.assertEqual(len(names), 3 if ok else 2)  # temp folder gone either way
+                self.assertFalse(os.path.exists(fp.outdir))
+
+    def test_no_mp3_made_is_failure(self):
+        info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
+        with tempfile.TemporaryDirectory() as d:
+            fp = self._fake([], make=[])
+            with mock.patch.object(ytdlp, "info", return_value=info), \
+                    mock.patch.object(ytdlp.subprocess, "Popen", fp):
                 with self.assertRaises(SourceError):
-                    ytdlp.download(d, "youtube", "vyg5jJrZ42s", dest, lambda p: None)
+                    ytdlp.download(d, "youtube", "vyg5jJrZ42s", os.path.join(d, "x.mp3"), lambda p: None)
             self.assertEqual(os.listdir(d), [])
+
+    def test_too_big_message(self):
+        info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
+        with tempfile.TemporaryDirectory() as d:
+            fp = self._fake(["[download] File is larger than max-filesize (400000000 bytes > 314572800 bytes). Aborting.\n"],
+                            code=0)
+            with mock.patch.object(ytdlp, "info", return_value=info), \
+                    mock.patch.object(ytdlp.subprocess, "Popen", fp):
+                with self.assertRaises(SourceError) as cm:
+                    ytdlp.download(d, "youtube", "vyg5jJrZ42s", os.path.join(d, "x.mp3"), lambda p: None)
+            self.assertEqual(str(cm.exception), "That sound is over 300 MB, too big to save.")
+            self.assertEqual(os.listdir(d), [])
+
+    def test_exception_in_read_loop_cleans_up(self):
+        info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
+        with tempfile.TemporaryDirectory() as d:
+            fp = self._fake([], make=["audio.mp3"])
+
+            def boom(p):
+                raise KeyboardInterrupt
+
+            class Lines:
+                def __iter__(self):
+                    raise RuntimeError("pipe broke")
+            orig = fp.__init__
+
+            def init(self, args, **kw):
+                orig(self, args, **kw)
+                self.stdout = Lines()
+            fp.__init__ = init
+            with mock.patch.object(ytdlp, "info", return_value=info), \
+                    mock.patch.object(ytdlp.subprocess, "Popen", fp):
+                with self.assertRaises(RuntimeError):
+                    ytdlp.download(d, "youtube", "vyg5jJrZ42s", os.path.join(d, "x.mp3"), lambda p: None)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_watchdog_kills_group(self):
+        with mock.patch.object(ytdlp.os, "killpg") as kp:
+            proc = mock.Mock(pid=4242)
+            ytdlp._kill_group(proc)
+        kp.assert_called_once_with(4242, ytdlp.signal.SIGKILL)
+
+    def test_download_timer_is_the_group_killer(self):
+        info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
+        with tempfile.TemporaryDirectory() as d:
+            fp = self._fake([], make=["audio.mp3"])
+            with mock.patch.object(ytdlp, "info", return_value=info), \
+                    mock.patch.object(ytdlp.subprocess, "Popen", fp), \
+                    mock.patch.object(ytdlp.threading, "Timer") as tm:
+                ytdlp.download(d, "youtube", "vyg5jJrZ42s", os.path.join(d, "x.mp3"), lambda p: None)
+            self.assertIs(tm.call_args[0][1], ytdlp._kill_group)
+            self.assertEqual(tm.call_args[0][0], ytdlp.DOWNLOAD_TIMEOUT)
+            tm.return_value.cancel.assert_called()
 
     def test_download_missing_binary(self):
         info = {"license": "unknown", "free": False, "duration": 600, "embeddable": True}
@@ -277,29 +359,68 @@ class DownloadTests(unittest.TestCase):
 
 
 class SampleStreamTests(unittest.TestCase):
-    def test_pipeline(self):
+    def _procs(self, fail_second=False):
         procs = []
 
         class FakeProc:
             def __init__(self, args, **kw):
+                if fail_second and procs:
+                    raise FileNotFoundError("ffmpeg")
                 self.args, self.kw = args, kw
                 self.stdout = mock.Mock()
+                self.kill = mock.Mock()
+                self.wait = mock.Mock()
                 procs.append(self)
+        return procs, FakeProc
 
-        with mock.patch.object(ytdlp.subprocess, "Popen", FakeProc):
-            ff = ytdlp.sample_stream("/nonexistent", "youtube", "vyg5jJrZ42s")
-        yt, fm = procs
-        self.assertIs(ff, fm)
-        self.assertIn("-o", yt.args)
-        self.assertEqual(yt.args[yt.args.index("-o") + 1], "-")
-        self.assertIn("bestaudio", yt.args)
-        self.assertEqual(yt.args[-2:], ["--", "https://www.youtube.com/watch?v=vyg5jJrZ42s"])
-        self.assertEqual(fm.args[0], "ffmpeg")
-        self.assertIn("mp3", fm.args)
-        self.assertIn("128k", fm.args)
-        self.assertEqual(fm.args[-1], "pipe:1")
-        self.assertIs(fm.kw["stdin"], yt.stdout)
-        self.assertFalse(yt.kw.get("shell") or fm.kw.get("shell"))
+    def test_pipeline(self):
+        procs, fp = self._procs()
+        with mock.patch.object(ytdlp.subprocess, "Popen", fp):
+            s = ytdlp.sample_stream("/nonexistent", "youtube", "vyg5jJrZ42s")
+        try:
+            yt, fm = procs
+            self.assertIs(s.stdout, fm.stdout)
+            self.assertEqual(yt.args[yt.args.index("-o") + 1], "-")
+            self.assertIn("bestaudio", yt.args)
+            self.assertEqual(yt.args[-2:], ["--", "https://www.youtube.com/watch?v=vyg5jJrZ42s"])
+            self.assertEqual(fm.args[0], "ffmpeg")
+            self.assertIn("128k", fm.args)
+            self.assertEqual(fm.args[-1], "pipe:1")
+            self.assertIsNot(fm.kw["stdin"], None)
+            self.assertFalse(yt.kw.get("shell") or fm.kw.get("shell"))
+        finally:
+            s.close()
+
+    def test_close_kills_both_and_is_idempotent(self):
+        procs, fp = self._procs()
+        with mock.patch.object(ytdlp.subprocess, "Popen", fp):
+            s = ytdlp.sample_stream("/x", "youtube", "vyg5jJrZ42s")
+        s.close()
+        s.close()
+        for p in procs:
+            p.kill.assert_called_once()
+            p.wait.assert_called_once()
+
+    def test_watchdog_closes(self):
+        procs, fp = self._procs()
+        with mock.patch.object(ytdlp.subprocess, "Popen", fp), \
+                mock.patch.object(ytdlp, "SAMPLE_WATCHDOG", 0.05):
+            s = ytdlp.sample_stream("/x", "youtube", "vyg5jJrZ42s")
+            import time
+            time.sleep(0.4)
+        for p in procs:
+            p.kill.assert_called_once()
+        s.close()
+        for p in procs:
+            p.kill.assert_called_once()
+
+    def test_ffmpeg_failure_kills_ytdlp(self):
+        procs, fp = self._procs(fail_second=True)
+        with mock.patch.object(ytdlp.subprocess, "Popen", fp):
+            with self.assertRaises(SourceError):
+                ytdlp.sample_stream("/x", "youtube", "vyg5jJrZ42s")
+        self.assertEqual(len(procs), 1)
+        procs[0].kill.assert_called_once()
 
     def test_bad_id_starts_nothing(self):
         with mock.patch.object(ytdlp.subprocess, "Popen") as popen:

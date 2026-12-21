@@ -2,8 +2,11 @@
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
 
 from .common import SourceError, make_result
@@ -21,6 +24,7 @@ INFO_TIMEOUT = 60
 DOWNLOAD_TIMEOUT = 1800
 UPDATE_TIMEOUT = 300
 SAMPLE_SECONDS = 120
+SAMPLE_WATCHDOG = 150
 
 _YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _SC_PART = re.compile(r"[A-Za-z0-9_-]+")
@@ -196,12 +200,52 @@ def info(data_dir, site, ident):
     }
 
 
-def sample_stream(data_dir, site, ident):
-    """Start yt-dlp piped into ffmpeg; returns the ffmpeg Popen whose stdout is a short MP3 sample.
+class SampleStream:
+    """A running sample: read .stdout (MP3 bytes), then call close(). close() is safe to call twice."""
 
-    The caller reads .stdout and calls kill() when done. The yt-dlp process is on .source.
+    def __init__(self, src, ff, limit=None):
+        self._src, self._ff = src, ff
+        self.stdout = ff.stdout
+        self._lock = threading.Lock()
+        self._closed = False
+        self._timer = threading.Timer(SAMPLE_WATCHDOG if limit is None else limit, self.close)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._timer.cancel()
+        for proc in (self._ff, self._src):
+            _stop(proc)
+
+
+def _stop(proc):
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    for f in (getattr(proc, "stdout", None),):
+        try:
+            if f is not None:
+                f.close()
+        except Exception:
+            pass
+
+
+def sample_stream(data_dir, site, ident):
+    """Start yt-dlp piped into ffmpeg and return a SampleStream (.stdout = short MP3, .close()).
+
+    A watchdog closes it after SAMPLE_WATCHDOG seconds even if the caller forgets.
     """
     url = page_url(site, ident)
+    src = ff = None
     try:
         src = subprocess.Popen(
             binary(data_dir) + ["-q", "--no-warnings", "--no-playlist", "-f", "bestaudio", "-o", "-", "--", url],
@@ -211,32 +255,31 @@ def sample_stream(data_dir, site, ident):
              "-f", "mp3", "-b:a", "128k", "pipe:1"],
             stdin=src.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError as e:
+        for proc in (ff, src):
+            if proc is not None:
+                _stop(proc)
         raise SourceError("could not start the sample (%s)" % e)
     if src.stdout is not None:
-        src.stdout.close()  # ffmpeg owns the pipe now; yt-dlp gets SIGPIPE when ffmpeg stops
-    ff.source = src
-    return ff
+        src.stdout.close()  # ffmpeg owns the pipe now
+    return SampleStream(src, ff)
 
 
-def _remove_leftovers(dest, keep_dest=False):
-    folder, name = os.path.split(dest)
-    stem = os.path.splitext(name)[0]
+def _kill_group(proc):
     try:
-        names = os.listdir(folder or ".")
-    except OSError:
-        return
-    for n in names:
-        if n.startswith(stem + ".") and not (keep_dest and n == name):
-            try:
-                os.remove(os.path.join(folder, n))
-            except OSError:
-                pass
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, AttributeError, TypeError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def download(data_dir, site, ident, dest_mp3, progress):
-    """Save the audio as an MP3 at dest_mp3 (a scratch path: files named like it are cleaned up on failure).
+    """Save the audio as an MP3 at dest_mp3 (any file name). Nothing else in that folder is touched.
 
-    progress(percent) is called as yt-dlp reports it. Refuses sounds over 3 hours or of unknown length.
+    yt-dlp works in its own temporary folder next to dest_mp3; the one MP3 it makes is moved into place
+    and the folder is always removed. progress(percent) is called as yt-dlp reports it.
+    Refuses sounds over 3 hours or of unknown length.
     """
     name = _site(site)["name"]
     meta = info(data_dir, site, ident)
@@ -246,25 +289,31 @@ def download(data_dir, site, ident, dest_mp3, progress):
     if dur > MAX_SECONDS:
         raise SourceError("That sound is longer than 3 hours, so it was not saved")
     url = page_url(site, ident)
-    stem = dest_mp3[:-4] if dest_mp3.lower().endswith(".mp3") else dest_mp3
-    args = binary(data_dir) + [
-        "--no-playlist", "--no-warnings", "--newline", "--max-filesize", "%dM" % MAX_MB,
-        "-f", "bestaudio", "-x", "--audio-format", "mp3", "--audio-quality", "192K",
-        "-o", stem.replace("%", "%%") + ".%(ext)s", "--", url,
-    ]
+    folder = os.path.dirname(os.path.abspath(dest_mp3))
+    tmp = tempfile.mkdtemp(prefix=".ytdl-", dir=folder)
+    proc = timer = None
     try:
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    except FileNotFoundError:
-        raise SourceError("the %s tool is not installed" % name)
-    except OSError as e:
-        raise SourceError("could not run the %s tool (%s)" % (name, e))
-    timer = threading.Timer(DOWNLOAD_TIMEOUT, proc.kill)
-    timer.daemon = True
-    timer.start()
-    last = ""
-    try:
+        args = binary(data_dir) + [
+            "--no-playlist", "--no-warnings", "--newline", "--max-filesize", "%dM" % MAX_MB,
+            "-f", "bestaudio", "-x", "--audio-format", "mp3", "--audio-quality", "192K",
+            "-o", os.path.join(tmp.replace("%", "%%"), "audio.%(ext)s"), "--", url,
+        ]
+        try:
+            proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    errors="replace", start_new_session=True)
+        except FileNotFoundError:
+            raise SourceError("the %s tool is not installed" % name)
+        except OSError as e:
+            raise SourceError("could not run the %s tool (%s)" % (name, e))
+        timer = threading.Timer(DOWNLOAD_TIMEOUT, _kill_group, args=(proc,))
+        timer.daemon = True
+        timer.start()
+        last = ""
+        too_big = False
         for line in proc.stdout:
             line = line.strip()
+            if "larger than max-filesize" in line:
+                too_big = True
             if line.startswith("ERROR"):
                 last = line
             m = _PERCENT.search(line) if "ERROR" not in line else None
@@ -274,15 +323,25 @@ def download(data_dir, site, ident, dest_mp3, progress):
                 except Exception:
                     pass
         code = proc.wait(timeout=30)
+        if too_big:
+            raise SourceError("That sound is over 300 MB, too big to save.")
+        made = [n for n in os.listdir(tmp) if n.lower().endswith(".mp3")]
+        if code != 0 or len(made) != 1:
+            raise SourceError("%s could not save that sound%s" % (name, _fail_text(last)))
+        os.replace(os.path.join(tmp, made[0]), dest_mp3)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        code = -1
+        raise SourceError("%s took too long to save that sound" % name)
     finally:
-        timer.cancel()
-    if code != 0 or not os.path.isfile(dest_mp3):
-        _remove_leftovers(dest_mp3)
-        raise SourceError("%s could not save that sound%s" % (name, _fail_text(last)))
-    _remove_leftovers(dest_mp3, keep_dest=True)
+        if timer is not None:
+            timer.cancel()
+        if proc is not None:
+            if getattr(proc, "poll", lambda: None)() is None:
+                _kill_group(proc)
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def update(data_dir):
