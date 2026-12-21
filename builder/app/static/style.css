@@ -123,6 +123,9 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
 .fo-panel > label:not(.fo-use) > span { flex:0 0 64px; color:var(--muted, #aaa); }
 .fo-panel select, .fo-panel .fo-newdir { flex:1; min-width:0; min-height:40px; font-size:16px; }
 .fo-pbtns { display:flex; gap:8px; }
+.fo-savebar { margin:10px 0; }
+.fo-savebtns { display:flex; flex-direction:column; gap:4px; flex:0 0 auto; }
+.fo-savebtns button { min-height:36px; white-space:nowrap; }
 .fo-pbtns button { min-height:40px; }
 .fo-msg { color:var(--warn); margin:4px 0; }
 .fo-group { margin:12px 0; }

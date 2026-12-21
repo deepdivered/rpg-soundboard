@@ -23,8 +23,9 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
    ▶ plays a sample (straight from the site, a YouTube player, or streamed through the server; on an Internet
    Archive collection it plays the first sound inside, and **📂 Files** lists them all). YouTube searches get
    the word "sound" added unless the search already says sound, music, ambience, sfx and the like;
-   **Save** asks where it goes (Setting, Type, and a Folder: one already there, or **➕ New folder…**;
-   it starts on your last choice), then puts the sound in the sound library as an MP3
+   **💾 Save** puts it where the **Save to** bar points (Setting, Type, and a Folder: one already there, or
+   **➕ New folder…**); **Save as…** asks for a place for just that sound. Either way it goes into the sound
+   library as an MP3
    named `<title> - <source>.mp3` and adds a line to that folder's `credits.txt`
    (title, source, creator, license, page link, date). Saves over 300 MB or 3 hours are refused; one save runs
    at a time. **Only free** shows CC0 / CC BY / CC BY-NC and Tabletop Audio (free for home games, credit them);

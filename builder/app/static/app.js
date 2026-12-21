@@ -615,42 +615,29 @@ function FindOnline(container, opts = {}) {
 
   // --- save: where to put it is asked on each Save (setting / type / folder)
   const saveMsg = h("div", { class: "small" });
+  const saveBar = h("div", { class: "fo-panel fo-savebar hidden" });
+  const useTick = h("input", { type: "checkbox", checked: true });
   let openPanel = null;
 
   const msg = h("div", { class: "fo-msg" });
   const results = h("div", { class: "fo-results" });
   container.innerHTML = "";
   container.append(h("div", { class: "fo" },
-    h("div", { class: "fo-bar" }, qIn, goBtn), srcRow, freeRow, saveMsg, msg, results));
+    h("div", { class: "fo-bar" }, qIn, goBtn), srcRow, freeRow, saveMsg, saveBar, msg, results));
 
   function fillOptions(sel, values, want) {
     sel.innerHTML = "";
     for (const v of values) sel.append(h("option", { value: v }, v));
     if (values.includes(want)) sel.value = want;
   }
-  async function loadFolders() {
-    try { folders = await api("/api/library-folders"); } catch (e) { saveMsg.className = "small bad"; saveMsg.textContent = e.message; return; }
-    const none = !folders.settings.length;
-    saveMsg.className = none ? "small bad" : "small";
-    saveMsg.textContent = none ? "No sound library found on the server, so sounds can't be saved yet." : "";
-  }
   const NEW_DIR = "\u0001new";
-  // the "Save to" box under one result: setting, type, folder (the folders already there, or a new one)
-  function savePanel(r, btn, line) {
-    if (openPanel) { openPanel.remove(); openPanel = null; }
-    if (!folders || !folders.settings.length) {
-      line.className = "fo-line small bad"; line.textContent = "No sound library folder to save into yet."; return;
-    }
-    let t = foStore("foSaveTo", {});
-    if (!t || typeof t !== "object") t = {};
+  // Setting / Type / Folder dropdowns. Folder lists the folders already there, plus "New folder…".
+  function folderPicker(want, onChange) {
     const setS = h("select"), typeS = h("select"), subS = h("select");
     const newIn = h("input", { class: "fo-newdir hidden", placeholder: "new folder name", autocomplete: "off", maxlength: 80 });
-    const use = h("input", { type: "checkbox", checked: true });
-    fillOptions(setS, folders.settings, t.setting);
-    fillOptions(typeS, folders.types, t.type);
     const showNew = () => newIn.classList.toggle("hidden", subS.value !== NEW_DIR);
     let ask = 0;
-    async function loadSubs(want) {
+    async function loadSubs(wantSub) {
       const my = ++ask;
       let dirs = [];
       try {
@@ -662,32 +649,77 @@ function FindOnline(container, opts = {}) {
       subS.append(h("option", { value: "" }, "(straight into " + typeS.value + ")"));
       for (const n of dirs) subS.append(h("option", { value: n }, n));
       subS.append(h("option", { value: NEW_DIR }, "➕ New folder…"));
-      if (want && dirs.includes(want)) subS.value = want;
-      else if (want) { subS.value = NEW_DIR; newIn.value = want; }
+      if (wantSub && dirs.includes(wantSub)) subS.value = wantSub;
+      else if (wantSub) { subS.value = NEW_DIR; newIn.value = wantSub; }
       showNew();
     }
-    subS.onchange = () => { showNew(); if (subS.value === NEW_DIR) newIn.focus(); };
-    setS.onchange = typeS.onchange = () => loadSubs("");
-    loadSubs(t.setting === setS.value && t.type === typeS.value && typeof t.subfolder === "string" ? t.subfolder : "");
+    const value = () => {
+      const sub = subS.value === NEW_DIR ? newIn.value.trim() : subS.value;
+      if (subS.value === NEW_DIR && !sub) return null;
+      return { setting: setS.value, type: typeS.value, subfolder: sub };
+    };
+    function fill(w) {
+      w = w && typeof w === "object" ? w : {};
+      fillOptions(setS, folders.settings, w.setting);
+      fillOptions(typeS, folders.types, w.type);
+      loadSubs(w.setting === setS.value && w.type === typeS.value && typeof w.subfolder === "string" ? w.subfolder : "");
+    }
+    setS.onchange = typeS.onchange = () => { loadSubs(""); if (onChange) onChange(); };
+    subS.onchange = () => { showNew(); if (subS.value === NEW_DIR) newIn.focus(); else if (onChange) onChange(); };
+    newIn.onchange = () => { if (onChange) onChange(); };
+    if (folders && folders.settings.length) fill(want);
+    return { setS, typeS, subS, newIn, value, fill };
+  }
+  const fieldRows = (p) => [
+    h("label", {}, h("span", {}, "Setting"), p.setS),
+    h("label", {}, h("span", {}, "Type"), p.typeS),
+    h("label", {}, h("span", {}, "Folder"), p.subS),
+    p.newIn];
+
+  // the Save to bar: where 💾 Save puts sounds
+  let bar = null;
+  async function loadFolders() {
+    try { folders = await api("/api/library-folders"); } catch (e) { saveMsg.className = "small bad"; saveMsg.textContent = e.message; return; }
+    const none = !folders.settings.length;
+    saveMsg.className = none ? "small bad" : "small";
+    saveMsg.textContent = none ? "No sound library found on the server, so sounds can't be saved yet." : "";
+    saveBar.classList.toggle("hidden", none);
+    if (none) return;
+    if (!bar) {
+      bar = folderPicker(foStore("foSaveTo", {}), () => { const v = bar.value(); if (v) foKeep("foSaveTo", v); });
+      saveBar.append(...[h("div", { class: "fo-plab" }, "Save to"), ...fieldRows(bar),
+        useHere ? h("label", { class: "fo-use" }, useTick, " also use it here") : null,
+        h("div", { class: "small" }, "💾 Save puts a sound here. Save as… picks a place for just that sound.")].filter(Boolean));
+    } else bar.fill(bar.value() || foStore("foSaveTo", {}));
+  }
+
+  // Save: into the Save to bar's folder
+  function quickSave(r, btn, line) {
+    const t = bar && bar.value();
+    if (!t) { line.className = "fo-line small bad"; line.textContent = bar ? "Type a name for the new folder in Save to first." : "No sound library folder to save into yet."; return; }
+    doSave(r, btn, line, t, useHere && useTick.checked);
+  }
+  // Save as…: a box under that one sound to pick its own place (doesn't change the Save to bar)
+  function savePanel(r, btn, line) {
+    if (openPanel) { openPanel.remove(); openPanel = null; }
+    if (!folders || !folders.settings.length) {
+      line.className = "fo-line small bad"; line.textContent = "No sound library folder to save into yet."; return;
+    }
+    const p = folderPicker((bar && bar.value()) || foStore("foSaveTo", {}));
+    const use = h("input", { type: "checkbox", checked: useTick.checked });
     const go = h("button", { class: "primary" }, "💾 Save here");
     const cancel = h("button", {}, "Cancel");
     const panel = h("div", { class: "fo-panel" },
-      h("div", { class: "fo-plab" }, "Save where?"),
-      h("label", {}, h("span", {}, "Setting"), setS),
-      h("label", {}, h("span", {}, "Type"), typeS),
-      h("label", {}, h("span", {}, "Folder"), subS),
-      newIn,
+      h("div", { class: "fo-plab" }, "Save this one where?"), ...fieldRows(p),
       useHere ? h("label", { class: "fo-use" }, use, " also use it here") : null,
       h("div", { class: "fo-pbtns" }, go, cancel));
     const close = () => { panel.remove(); if (openPanel === panel) openPanel = null; };
     cancel.onclick = close;
     go.onclick = () => {
-      const sub = subS.value === NEW_DIR ? newIn.value.trim() : subS.value;
-      if (subS.value === NEW_DIR && !sub) { newIn.focus(); return; }
-      const target = { setting: setS.value, type: typeS.value, subfolder: sub };
-      foKeep("foSaveTo", target);
+      const t = p.value();
+      if (!t) { p.newIn.focus(); return; }
       close();
-      doSave(r, btn, line, target, useHere && use.checked);
+      doSave(r, btn, line, t, useHere && use.checked);
     };
     line.after(panel);
     openPanel = panel;
@@ -820,8 +852,10 @@ function FindOnline(container, opts = {}) {
     };
     playBtn.onclick = () => FoPlayer.toggle(r, playBtn, line, onInfo);
     const saveBtn = h("button", { class: "primary fo-savebtn" }, "💾 Save");
-    saveBtn.onclick = () => savePanel(r, saveBtn, line);
-    row.append(playBtn, title, saveBtn);
+    const asBtn = h("button", { class: "fo-asbtn" }, "Save as…");
+    saveBtn.onclick = () => quickSave(r, saveBtn, line);
+    asBtn.onclick = () => savePanel(r, saveBtn, line);
+    row.append(playBtn, title, h("div", { class: "fo-savebtns" }, saveBtn, asBtn));
     return [row, line];
   }
 
