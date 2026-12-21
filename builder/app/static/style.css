@@ -167,3 +167,4 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
   .fo-long { display:none; }
 }
 .fo-meta { overflow-wrap:anywhere; }
+.field select { max-width:100%; }

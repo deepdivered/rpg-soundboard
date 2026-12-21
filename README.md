@@ -159,6 +159,9 @@ Name each MP3 in **/samples** with its button number first, **01** to **32**. Bu
 - **Volume buttons:** empty text files **30 volup.txt** and **29 voldown.txt** (any numbers) turn the overall volume up or down. Each press is 10%.
 - **Bank button:** an empty text file like **25 bank.txt** switches between sound banks. See below.
 - **No fade:** put **nofade** in a music or effect name, like **29 bgm_drums loop nofade.mp3**. That button starts and stops at once instead of fading. Put **fade** in the name to make a button fade when fades are switched off for the rest (**FADES = False**).
+- **How a button plays:** put **once**, **loop** or **playlist** in the name. **once** plays one sound and stops, **loop** repeats it until you press again (works on effects too), **playlist** plays all the button's files one after another, like **12 bgm_road playlist 1.mp3**, **12 bgm_road playlist 2.mp3**.
+- **Order:** a button with several files picks a random one each press (never the same twice running). Put **inorder** in the name to go top to bottom instead, or **random** to keep it random when **SHUFFLE = False**.
+- **Press again:** pressing a playing effect starts it over, and pressing playing music stops it. Put **restart** in a music name to make each press start it over, or **norestart** in an effect name to make a second press stop it.
 - **Hold to play:** put **hold** in an effect's name, like **06 growl hold.mp3**. It plays (and repeats) only while you hold the button and fades out when you let go. These buttons don't use the hold-to-loop trick below.
 - **Push-to-duck:** an empty text file like **27 duck.txt** makes a button that drops all sounds low while you hold it, so you can talk at the table. Let go and they come back. **TALK_SHARE** in the settings sets how low.
 

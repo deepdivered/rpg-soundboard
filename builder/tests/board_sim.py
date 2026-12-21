@@ -279,7 +279,9 @@ def main():
                 continue
             item = {"kind": b["kind"], "files": b.get("files"), "level": b.get("level"),
                     "color": names.get(b.get("color"), "#%06x" % (b.get("color") or 0)),
-                    "hold": b.get("hold"), "loop": b.get("loop"), "fade": b.get("fade")}
+                    "hold": b.get("hold"), "loop": b.get("loop"), "fade": b.get("fade"),
+                    "restart": b.get("restart"), "order": b.get("order"),
+                    "play": b.get("play")}
             for flag in ("bad", "empty"):
                 if b.get(flag):
                     item[flag] = True

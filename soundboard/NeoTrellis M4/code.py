@@ -109,7 +109,8 @@ SAMPLE_RATE = 22050          # Every MP3 must be this rate. Only change it if yo
 MUSIC_DIP = True      # music dips under effects
 HOLD_TO_LOOP = True   # hold an effect button to loop it
 HOLD_TO_PLAY = True   # "hold" effects play only while held
-SHUFFLE = True        # random variants and shuffled playlists (off = in order)
+SHUFFLE = True        # random variants and shuffled playlists (off = in order);
+                      # a button's own "random" / "inorder" word wins
 PLAYLISTS = True      # music with several files plays them one after another
 WELCOME = True        # play welcome.mp3 with the light swirl at power-on
 SCENE_RANDOM = True   # scenes' "random" sounds
@@ -246,9 +247,14 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #   vol40                         this button's volume (0 to 100)
 #   hold                          effect plays only while the button is held
 #   nofade / fade                 this button starts and stops at once / fades
+#   once / loop / playlist        play one sound once / repeat it / play all its
+#                                 files one after another (loop on effects too)
+#   random / inorder              several files: random (never twice running) or in order
+#   restart / norestart           a press while it plays starts it over / stops it
+#                                 (effects start over and music stops unless you say)
 # Several files with the same number: a random one plays each press.
-# A music button with several files and no "loop" plays them as a shuffled
-# playlist, one after another.
+# A music button with several files and no "loop" or "once" plays them as a
+# shuffled playlist, one after another.
 # Text files make control buttons:
 #   "32 stop.txt"       stop everything
 #   "30 volup.txt"      overall volume up
@@ -300,7 +306,8 @@ def folder_buttons(folder):
             else:
                 kind = "effect"
             button = {"files": [], "color": None, "level": None, "kind": kind,
-                      "folder": folder, "hold": False, "fade": None}
+                      "folder": folder, "hold": False, "fade": None,
+                      "restart": None, "order": None, "play": None}
             found[number - 1] = button
         for word in words:
             upper = word.upper()
@@ -318,6 +325,21 @@ def folder_buttons(folder):
                 button["fade"] = False
             elif "fade" in lower and button["fade"] is None:
                 button["fade"] = True
+            if "norestart" in lower:
+                button["restart"] = False
+            elif "restart" in lower and button["restart"] is None:
+                button["restart"] = True
+            if "playlist" in lower:
+                button["play"] = "playlist"
+            elif "once" in lower and button["play"] is None:
+                button["play"] = "once"
+            elif (button["kind"] == "effect" and "loop" in lower
+                  and button["play"] is None):
+                button["play"] = "loop"
+            if "inorder" in lower:
+                button["order"] = "sequence"
+            elif "random" in lower and button["order"] is None:
+                button["order"] = "random"
         elif button["kind"] == "scene" and control == "scene" and not button["files"]:
             button["files"].append(folder + name)
     if not any(found):
@@ -368,13 +390,19 @@ def json_banks(setup):
             volume = item.get("volume")
             loop = item.get("loop")
             fade = item.get("fade")
+            restart = item.get("restart")
+            order = item.get("order")
+            play = item.get("play")
             button = {"files": [f for f in files if isinstance(f, str) and f]
                                if isinstance(files, list) else [],
                       "color": color_value(item.get("color")),
                       "level": min(100, max(0, volume)) / 100 if is_number(volume) else None,
                       "kind": kind, "folder": "", "hold": item.get("hold") is True,
                       "loop": loop if isinstance(loop, bool) else None,
-                      "fade": fade if isinstance(fade, bool) else None}
+                      "fade": fade if isinstance(fade, bool) else None,
+                      "restart": restart if isinstance(restart, bool) else None,
+                      "order": order if order in ("random", "sequence") else None,
+                      "play": play if play in ("once", "loop", "playlist") else None}
             if kind == "scene":
                 sounds = item.get("sounds")
                 button["scene"] = sounds if isinstance(sounds, list) else []
@@ -765,9 +793,11 @@ def redraw_all():
 
 
 def pick_file(slot):
-    files = B(slot)["files"]
+    b = B(slot)
+    files = b["files"]
     last = last_file.get(slot)
-    if not SHUFFLE:  # in order
+    order = b.get("order")
+    if not (SHUFFLE if order is None else order == "random"):  # in order
         path = files[(files.index(last) + 1) % len(files)] if last in files else files[0]
         last_file[slot] = path
         return path
@@ -775,6 +805,21 @@ def pick_file(slot):
     path = random.choice(choices)
     last_file[slot] = path
     return path
+
+
+def button_playlist(b):
+    """True if this button plays its sounds one after another."""
+    if len(b["files"]) < 2:
+        return False
+    if b.get("play"):
+        return b["play"] == "playlist"
+    return b["kind"] == "music"  # old rule: music with several files and no loop
+
+
+def button_restarts(b):
+    """True if pressing this button while it plays starts it over (its own setting;
+    else effects start over and music stops)."""
+    return b["kind"] == "effect" if b.get("restart") is None else b["restart"]
 
 
 def button_fades(b):
@@ -791,6 +836,8 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False, fade=Non
         fade_in = False
     if path is None:
         path = pick_file(slot)
+    if loop is None and b.get("play"):
+        loop = b["play"] == "loop"
     if loop is None:
         loop = b.get("loop")  # set in soundboard.json
     if loop is None:
@@ -913,7 +960,7 @@ def begin(voice, key, slot):
     elif b["hold"]:
         if (key is None or key in trellis.pressed_keys) and start(voice, slot, loop=True):
             held_play[key] = voice  # plays only while held
-    elif start(voice, slot, loop=False) and HOLD_TO_LOOP and key is not None:
+    elif start(voice, slot, loop=b.get("play") == "loop") and HOLD_TO_LOOP and key is not None:
         holds[key] = (voice, slot, time.monotonic())
 
 
@@ -927,13 +974,13 @@ def press_layer(key, slot):
     on = [v for v in playing if playing[v] == slot and v not in fading]
     if on:
         v = on[0]
-        if b["kind"] == "music" or (v in looping and not b["hold"]):
-            if b["kind"] == "music":
-                fade_out([v])  # same music again: fade it out
-            else:
-                stop(v)        # tap a looping effect to stop it
+        if v in looping and not b["hold"] and b["kind"] == "effect":
+            stop(v)            # tap a looping effect to stop it
             return
-        stop(v)                # same effect again: restart it
+        if not button_restarts(b):
+            fade_out([v])      # pressed again: fade it out
+            return
+        stop(v)                # pressed again: start it over
         voice = v
     else:
         voice = free_voice(range(VOICES))
@@ -950,7 +997,11 @@ def press_music(slot):
     if pending == ("music", slot):
         pending = None  # pressed again while waiting: cancel it
     elif playing.get(MUSIC_VOICE) == slot and MUSIC_VOICE not in fading:
-        fade_out([MUSIC_VOICE])  # same music again: fade it out
+        if button_restarts(B(slot)):
+            stop(MUSIC_VOICE)    # same music again: start it over
+            start(MUSIC_VOICE, slot, fade_in=True)
+        else:
+            fade_out([MUSIC_VOICE])  # same music again: fade it out
     else:
         fade_out([MUSIC_VOICE])  # fade out what's there, then start this
         pending = ("music", slot)
@@ -1010,6 +1061,9 @@ def press_effect(key, slot):
             if v in looping and not B(slot)["hold"]:
                 stop(v)       # tap a looping effect to stop it
                 return
+            if not button_restarts(B(slot)):
+                fade_out([v])  # pressed again: fade it out
+                return
             voice = v         # same effect again: restart it
             break
     else:
@@ -1021,7 +1075,7 @@ def press_effect(key, slot):
     if B(slot)["hold"]:
         if start(voice, slot, loop=True):  # plays only while held
             held_play[key] = voice
-    elif start(voice, slot, loop=False) and HOLD_TO_LOOP:
+    elif start(voice, slot, loop=B(slot).get("play") == "loop") and HOLD_TO_LOOP:
         holds[key] = (voice, slot, time.monotonic())
 
 
@@ -1128,11 +1182,12 @@ while True:
         if not mixer.voice[v].playing:
             slot = playing[v]
             b = B(slot)
-            next_track = (PLAYLISTS and (v == MUSIC_VOICE or LAYER) and v not in fading
-                          and pending is None and v not in queued and b is not None and b["kind"] == "music" and len(b["files"]) > 1)
+            next_track = (PLAYLISTS and v not in fading and pending is None and v not in queued
+                          and b is not None and b["kind"] in ("music", "effect")
+                          and button_playlist(b))
             stop(v)
-            if next_track:  # layer mode: the playlist keeps its own voice
-                start(v if LAYER else MUSIC_VOICE, slot, fade_in=True)
+            if next_track:  # the playlist keeps its own voice
+                start(v, slot, fade_in=b["kind"] == "music")
 
     # Fades, the music dip and overall volume
     dip = any(v in playing and v not in looping and v not in fading

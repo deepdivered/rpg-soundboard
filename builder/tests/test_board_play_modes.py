@@ -272,6 +272,142 @@ class FadeTest(BoardCase):
         self.assertIs(r["banks"][0]["3"]["fade"], False)
 
 
+class PressAgainAndOrderTest(BoardCase):
+    """Per button: does a second press start it over, and do several sounds go in order or at random."""
+
+    def names(self, report, *names):
+        return [n for p in report["played"] for n in names if p["file"].endswith(n)]
+
+    def test_music_restart_plays_from_the_start_again(self):
+        self.setup_json([music(1, "a.mp3", restart=True)])
+        r = self.run_board("0.1:1,0.6:1", seconds=2)
+        a = self.starts(r, "a.mp3")
+        self.assertEqual(len(a), 2)
+        self.assertLess(a[1]["t"], 0.9)  # starts over right away, no fade-out first
+
+    def test_music_default_press_again_still_stops(self):
+        self.setup_json([music(1, "a.mp3")])
+        r = self.run_board("0.1:1,0.6:1", seconds=2)
+        self.assertEqual(len(self.starts(r, "a.mp3")), 1)
+
+    def test_effect_restart_off_press_again_stops(self):
+        self.setup_json([effect(4, "d.mp3", restart=False, fade=False)])
+        r = self.run_board("0.1:4,0.4:4", seconds=1.5)
+        d = self.starts(r, "d.mp3")
+        self.assertEqual(len(d), 1)
+        stop = [s for s in r["stopped"] if s["voice"] == d[0]["voice"]]
+        self.assertTrue(stop and stop[0]["t"] < 0.5)
+
+    def test_effect_restart_is_the_default(self):
+        self.setup_json([effect(4, "d.mp3")])
+        r = self.run_board("0.1:4,0.4:4", seconds=1.5)
+        self.assertEqual(len(self.starts(r, "d.mp3")), 2)
+
+    def test_order_in_sequence_overrides_shuffle(self):
+        self.setup_json([effect(4, "x1.mp3", files=["x1.mp3", "x2.mp3", "x3.mp3"], order="sequence")],
+                        {"shuffle": True})
+        r = self.run_board("0.1:4,0.4:4,0.7:4,1.0:4,1.3:4", seconds=2)
+        self.assertEqual(self.names(r, "x1.mp3", "x2.mp3", "x3.mp3"),
+                         ["x1.mp3", "x2.mp3", "x3.mp3", "x1.mp3", "x2.mp3"])
+
+    def test_order_random_overrides_in_order_option(self):
+        self.setup_json([effect(4, "x1.mp3", files=["x1.mp3", "x2.mp3", "x3.mp3"], order="random")],
+                        {"shuffle": False})
+        presses = ",".join("%.1f:4" % (0.1 + 0.3 * i) for i in range(10))
+        r = self.run_board(presses, seconds=4)
+        got = self.names(r, "x1.mp3", "x2.mp3", "x3.mp3")
+        self.assertEqual(len(got), 10)
+        self.assertTrue(all(a != b for a, b in zip(got, got[1:])))  # never the same twice running
+        cyc = ["x1.mp3", "x2.mp3", "x3.mp3"]
+        self.assertNotEqual(got, [cyc[i % 3] for i in range(10)])
+
+    def test_playlist_in_sequence(self):
+        playlist = {"button": 2, "type": "music", "files": ["p1.mp3", "p2.mp3", "p3.mp3"],
+                    "loop": False, "order": "sequence", "fade": False}
+        self.setup_json([playlist], {"shuffle": True})
+        r = self.run_board("0.1:2", seconds=4.6)
+        self.assertEqual(self.names(r, "p1.mp3", "p2.mp3", "p3.mp3")[:4],
+                         ["p1.mp3", "p2.mp3", "p3.mp3", "p1.mp3"])
+
+    def test_missing_settings_are_none(self):
+        self.setup_json([effect(4, "d.mp3")])
+        r = self.run_board("", seconds=0.2)
+        self.assertIsNone(r["banks"][0]["4"]["restart"])
+        self.assertIsNone(r["banks"][0]["4"]["order"])
+
+    def test_file_name_words(self):
+        self.sample("01 bgm_tavern restart inorder.mp3")
+        self.sample("02 boom norestart random.mp3")
+        self.sample("03 hit.mp3")
+        self.sample("04 bgm_restarted.mp3")
+        r = self.run_board("", seconds=0.2)
+        b = r["banks"][0]
+        self.assertIs(b["1"]["restart"], True)
+        self.assertEqual(b["1"]["order"], "sequence")
+        self.assertIs(b["2"]["restart"], False)
+        self.assertEqual(b["2"]["order"], "random")
+        self.assertIsNone(b["3"]["restart"])
+        self.assertIsNone(b["3"]["order"])
+        self.assertIsNone(b["4"]["restart"])  # whole words only
+
+
+class PlayChoiceTest(BoardCase):
+    """Per button "play": once (normal), loop or playlist, for music and effects."""
+
+    def names(self, report, *names):
+        return [n for p in report["played"] for n in names if p["file"].endswith(n)]
+
+    def test_effect_loop_repeats_until_pressed_again(self):
+        self.setup_json([effect(4, "d.mp3", play="loop")])
+        r = self.run_board("0.1:4", seconds=3)
+        d = self.starts(r, "d.mp3")
+        self.assertEqual(len(d), 1)
+        self.assertTrue(d[0]["loop"])
+        self.assertFalse([s for s in r["stopped"] if s["voice"] == d[0]["voice"]])
+        r = self.run_board("0.1:4,1.5:4", seconds=2.5)
+        v = self.starts(r, "d.mp3")[0]["voice"]
+        self.assertTrue([s for s in r["stopped"] if s["voice"] == v and s["t"] < 1.6])
+
+    def test_effect_playlist_plays_all_in_order(self):
+        self.setup_json([effect(4, "e1.mp3", files=["e1.mp3", "e2.mp3", "e3.mp3"],
+                                play="playlist", order="sequence")])
+        r = self.run_board("0.1:4", seconds=3.6)
+        self.assertEqual(self.names(r, "e1.mp3", "e2.mp3", "e3.mp3")[:3], ["e1.mp3", "e2.mp3", "e3.mp3"])
+
+    def test_music_once_plays_one_then_stops(self):
+        self.setup_json([music(1, "m1.mp3", files=["m1.mp3", "m2.mp3"], play="once", loop=None, fade=False)])
+        r = self.run_board("0.1:1", seconds=3)
+        got = self.names(r, "m1.mp3", "m2.mp3")
+        self.assertEqual(len(got), 1)
+        self.assertFalse(self.starts(r, got[0])[0]["loop"])
+
+    def test_music_loop_choice(self):
+        self.setup_json([music(1, "m1.mp3", play="loop", loop=None)])
+        r = self.run_board("0.1:1", seconds=2)
+        self.assertTrue(self.starts(r, "m1.mp3")[0]["loop"])
+
+    def test_old_builds_unchanged(self):
+        playlist = {"button": 2, "type": "music", "files": ["p1.mp3", "p2.mp3"], "loop": False}
+        self.setup_json([playlist, effect(4, "d.mp3")])
+        r = self.run_board("0.1:2,0.2:4", seconds=3)
+        self.assertGreaterEqual(len(self.names(r, "p1.mp3", "p2.mp3")), 2)  # still a playlist
+        self.assertEqual(len(self.starts(r, "d.mp3")), 1)
+        self.assertFalse(self.starts(r, "d.mp3")[0]["loop"])
+
+    def test_file_name_words(self):
+        self.sample("01 bgm_tavern once.mp3")
+        self.sample("02 drums loop.mp3")
+        self.sample("03 bird playlist 1.mp3")
+        self.sample("03 bird playlist 2.mp3")
+        self.sample("04 hit.mp3")
+        r = self.run_board("", seconds=0.2)
+        b = r["banks"][0]
+        self.assertEqual(b["1"]["play"], "once")
+        self.assertEqual(b["2"]["play"], "loop")
+        self.assertEqual(b["3"]["play"], "playlist")
+        self.assertIsNone(b["4"]["play"])
+
+
 class LightShowTest(BoardCase):
     IDLE = {"idle_minutes": 0.02}  # 1.2 seconds, for the test
 

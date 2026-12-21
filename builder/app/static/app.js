@@ -298,10 +298,32 @@ function renderEditor() {
     ed.append(h("div", { class: "field" }, h("label", {}, "Volume"),
       h("label", { class: "small" }, chk, " use the default (" + (b.type === "music" ? "music" : "effect") + " volume in Options)"), h("div", {}, vol, " ", out)));
   }
-  if (b.type === "music") {
-    const c = h("input", { type: "checkbox", checked: !!b.loop });
-    c.onchange = () => set((x) => { x.loop = c.checked; });
-    ed.append(h("div", { class: "field" }, h("label", {}, c, " Loop (repeat). Without loop, several sounds play as a playlist.")));
+  if (SOUND_TYPES.includes(b.type)) {
+    // Play: normal (once), loop or playlist. Builds saved before this follow the old rules.
+    const many = (b.sounds || []).length > 1;
+    const cur = b.play || (b.type === "music" ? (b.loop ? "loop" : many ? "playlist" : "once") : "once");
+    const sel = h("select", {},
+      h("option", { value: "once" }, "Normal: plays once"),
+      h("option", { value: "loop" }, "Loop: repeats until pressed again"),
+      h("option", { value: "playlist", disabled: !many }, "Playlist: all its sounds, one after another" + (many ? "" : " (add 2+ sounds)")));
+    sel.value = cur === "playlist" && !many ? "once" : cur;
+    sel.onchange = () => set((x) => { x.play = sel.value; if (x.type === "music") x.loop = sel.value === "loop"; });
+    if (!(b.type === "effect" && b.hold)) ed.append(h("div", { class: "field" }, h("label", {}, "Play"), sel));
+    if (many) {
+      const def = build.options.shuffle !== false ? "random" : "sequence";
+      const o = h("select", {}, h("option", { value: "random" }, "Random (never the same one twice running)"),
+        h("option", { value: "sequence" }, "In order (top to bottom)"));
+      o.value = b.order || def;
+      o.onchange = () => set((x) => { x.order = o.value; });
+      ed.append(h("div", { class: "field" }, h("label", {}, "Order of its sounds"), o,
+        h("div", { class: "small" }, "Which sound plays next, each press and in a playlist.")));
+    }
+    const rdef = b.type === "effect";
+    const r = h("input", { type: "checkbox", checked: typeof b.restart === "boolean" ? b.restart : rdef });
+    r.onchange = () => set((x) => { if (r.checked === rdef) delete x.restart; else x.restart = r.checked; });
+    ed.append(h("div", { class: "field" }, h("label", {}, r, " Each press starts it over"),
+      h("div", { class: "small" }, "Ticked: pressing it while it plays starts it again from the beginning. "
+        + "Unticked: pressing it again stops it. A looping effect always stops on a tap.")));
   }
   if (SOUND_TYPES.includes(b.type)) {
     // per-button fade: left out (follows Options) unless it differs from the Fades option
@@ -324,7 +346,7 @@ function renderEditor() {
       h("span", { class: "nm", title: s.name }, s.name), h("span", { class: "small" }, secs(s.duration)),
       h("button", { onclick: () => previewSound(s.src) }, "▶"),
       h("button", { onclick: () => set((x) => x.sounds.splice(i, 1)) }, "✕"))));
-    ed.append(h("div", { class: "field" }, h("label", {}, b.type === "music" ? "Sounds (several = playlist)" : "Sounds (several = a random one each press)"), box,
+    ed.append(h("div", { class: "field" }, h("label", {}, "Sounds"), box,
       h("p", { class: "hint" }, "Your original files, by their own names. The board gets MP3 copies made from them when you export."),
       h("button", { class: "primary", onclick: () => pickSound((picked) => set((x) => { x.sounds = (x.sounds || []).concat(picked); if (!x.label && picked[0]) x.label = labelFromSound({ sounds: picked }); })) }, "+ Add sound")));
   }
@@ -1156,6 +1178,8 @@ const Sim = (() => {
   };
   const layer = () => playMode() === "layer";
   const buttonFades = (b) => (typeof b.fade === "boolean" ? b.fade : opt("fades"));
+  const buttonRestarts = (b) => (typeof b.restart === "boolean" ? b.restart : b.type === "effect");
+  const buttonPlaylist = (b) => filesOf(b).length > 1 && (b.play ? b.play === "playlist" : b.type === "music" && !b.loop);
   const banks = () => (opt("banks") ? build.banks : build.banks.slice(0, 1));
   const B = (slot) => { const b = (banks()[slot[0]] || {}).buttons?.[String(slot[1])]; return b && b.type ? b : null; };
   const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
@@ -1203,7 +1227,8 @@ const Sim = (() => {
   function pickFile(slot) {
     const files = filesOf(B(slot)); const key = slot.join(":"); const last = lastFile.get(key);
     let p;
-    if (!opt("shuffle")) p = files.includes(last) ? files[(files.indexOf(last) + 1) % files.length] : files[0];
+    const order = B(slot).order;
+    if (!(order ? order === "random" : opt("shuffle"))) p = files.includes(last) ? files[(files.indexOf(last) + 1) % files.length] : files[0];
     else { const c = files.filter((f) => f !== last); const ch = c.length ? c : files; p = ch[Math.floor(Math.random() * ch.length)]; }
     lastFile.set(key, p);
     return p;
@@ -1213,7 +1238,7 @@ const Sim = (() => {
     if (fade == null) fade = buttonFades(b);
     if (!fade) fadeIn = false;
     if (!src) src = pickFile(slot);
-    if (loop == null) loop = !!b.loop;
+    if (loop == null) loop = b.play ? b.play === "loop" : !!b.loop;
     if (level == null) level = b.volume != null ? b.volume / 100 : b.type === "music" ? build.settings.music_level : build.settings.effect_level;
     const buf = buffers.get(src);
     if (!buf || buf instanceof Promise) { diag.result = buf === null ? "sound failed to load" : "sound still loading"; load(src); return false; }
@@ -1263,7 +1288,7 @@ const Sim = (() => {
     const b = B(slot);
     if (b.type === "music") start(v, slot, { fadeIn: true });
     else if (b.hold && opt("hold_to_play")) { if (pressed.has(key) && start(v, slot, { loop: true })) heldPlay.set(key, v); }
-    else if (start(v, slot, { loop: false }) && opt("hold_to_loop")) holds.set(key, [v, slot, performance.now() / 1000]);
+    else if (start(v, slot, { loop: b.play === "loop" }) && opt("hold_to_loop")) holds.set(key, [v, slot, performance.now() / 1000]);
   }
   function pressLayer(key, slot, b) {
     for (const [v, q] of queued) if (same(q[1], slot)) { queued.delete(v); return; }
@@ -1271,9 +1296,9 @@ const Sim = (() => {
     let voice;
     if (on.length) {
       const v = on[0];
-      if (b.type === "music") { fadeOut([v]); return; }
-      if (voices[v].loop && !(b.hold && opt("hold_to_play"))) { stopVoice(v); return; }
-      stopVoice(v); voice = v;
+      if (b.type === "effect" && voices[v].loop && !(b.hold && opt("hold_to_play"))) { stopVoice(v); return; }
+      if (!buttonRestarts(b)) { fadeOut([v]); return; } // pressed again: fade it out
+      stopVoice(v); voice = v;                          // pressed again: start it over
     } else {
       voice = freeVoice(voices.map((_, i) => i));
       if (voice == null) { voice = makeRoom(key, slot); if (voice == null) return; }
@@ -1376,19 +1401,22 @@ const Sim = (() => {
       pressLayer(key, slot, b);
     } else if (b.type === "music") {
       if (pending && pending[0] === "music" && same(pending[1], slot)) pending = null;
-      else if (same(voices[0].slot, slot) && !voices[0].fading) fadeOut([0]);
+      else if (same(voices[0].slot, slot) && !voices[0].fading) {
+        if (buttonRestarts(b)) { stopVoice(0); start(0, slot, { fadeIn: true }); } else fadeOut([0]);
+      }
       else { fadeOut([0]); pending = ["music", slot]; diag.result = "music queued"; }
     } else {
       let voice = null;
       for (const v of EFFECTS) {
         if (same(voices[v].slot, slot)) {
           if (voices[v].loop && !(b.hold && opt("hold_to_play"))) { stopVoice(v); return; }
+          if (!buttonRestarts(b)) { fadeOut([v]); return; }
           voice = v; break;
         }
       }
       if (voice == null) { const free = EFFECTS.filter((v) => !playing(v)); voice = free.length ? free[0] : started[0]; }
       if (b.hold && opt("hold_to_play")) { if (start(voice, slot, { loop: true })) heldPlay.set(key, voice); }
-      else if (start(voice, slot, { loop: false }) && opt("hold_to_loop")) holds.set(key, [voice, slot, performance.now() / 1000]);
+      else if (start(voice, slot, { loop: b.play === "loop" }) && opt("hold_to_loop")) holds.set(key, [voice, slot, performance.now() / 1000]);
     }
   }
   function tick() {
@@ -1412,9 +1440,9 @@ const Sim = (() => {
     for (const v of busy()) {
       if (voices[v].ended) {
         const slot = voices[v].slot, b = B(slot);
-        const next = opt("playlists") && (v === 0 || layer()) && !voices[v].fading && !pending && !queued.has(v) && b && b.type === "music" && filesOf(b).length > 1;
+        const next = opt("playlists") && !voices[v].fading && !pending && !queued.has(v) && b && (b.type === "music" || b.type === "effect") && buttonPlaylist(b);
         stopVoice(v);
-        if (next) start(layer() ? v : 0, slot, { fadeIn: true }); // layer: the playlist keeps its voice
+        if (next) start(v, slot, { fadeIn: b.type === "music" }); // the playlist keeps its voice
       }
     }
     const all = voices.map((_, i) => i);

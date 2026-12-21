@@ -1,8 +1,7 @@
 """Turn a saved build into soundboard.json plus board-ready MP3s, zipped.
 
-File names also follow the board's file-name rules ("05 RED dragon roar vol80.mp3",
-"29 bgm_tavern loop.mp3", "32 stop.txt", "31 scene tavern.txt"), so the board
-still works much the same if soundboard.json is ever deleted.
+Sound files keep their own names ("samples/dragon roar.mp3"); everything about the
+buttons lives in soundboard.json, so settings can change without renaming files.
 """
 import datetime
 import json
@@ -12,27 +11,11 @@ import zipfile
 
 import boardspec
 
-RESERVED = {"loop", "hold", "bgm", "stop", "scene", "volup", "voldown", "bank", "duck",
-            "fade", "nofade"}
-
-
-def slug(text, color_names, fallback="sound"):
-    """Plain words for a file name, without words the board treats as keywords."""
-    words = re.sub(r"[^A-Za-z0-9 ]+", " ", text or "").split()
-    keep = []
-    for w in words:
-        low = w.lower()
-        if low in RESERVED or "loop" in low or w.upper() in color_names:
-            continue
-        if re.fullmatch(r"vol\d+", low):
-            continue
-        keep.append(w.lower())
-    out = " ".join(keep)[:40].strip()
-    if not out:
-        out = fallback
-    if out[:2].isdigit():
-        out = "n" + out  # a leading number would make it a button
-    return out
+def file_base(name, fallback="sound"):
+    """A sound's own name made safe for the board's drive: letters, numbers, spaces and - _ ( ) ' & , ."""
+    out = re.sub(r"[^A-Za-z0-9 _\-()'&,.]+", " ", name or "")
+    out = re.sub(r"\s+", " ", out).strip(" .")[:60].strip()
+    return out or fallback
 
 
 def clean_name(name):
@@ -109,75 +92,52 @@ def build_plan(build, color_names):
                 item["color"] = color
             if volume is not None and kind in ("effect", "music", "scene"):
                 item["volume"] = int(volume)
-            color_word = " " + color.upper() if color and color.upper() in color_names \
-                and color.upper() not in ("WHITE", "BLACK") else ""
             where = "bank %d button %d" % (bi + 1, n) if multi else "button %d" % n
             if kind in boardspec.SOUND_TYPES:
                 sounds = [s for s in (b.get("sounds") or []) if s.get("src")]
                 if not sounds:
                     notes.append("%s (%s) has no sound and was left out." % (where, kind))
                     continue
-                words = "%02d" % n
+                play = b.get("play") if b.get("play") in ("once", "loop", "playlist") else None
+                if play:
+                    item["play"] = play
                 if kind == "music":
-                    words += " bgm_" + slug(label or clean_name(sounds[0].get("name")),
-                                            color_names, "music")
-                    loop = bool(b.get("loop"))
-                    item["loop"] = loop
-                    if loop:
-                        words += " loop"
+                    item["loop"] = play == "loop" if play else bool(b.get("loop"))
                 else:
-                    words += " " + slug(label or clean_name(sounds[0].get("name")), color_names)
-                    hold = bool(b.get("hold"))
-                    item["hold"] = hold
-                    if hold:
-                        words += " hold"
+                    item["hold"] = bool(b.get("hold"))
                 fade = b.get("fade")
                 if isinstance(fade, bool):  # only when set; else the fades option
                     item["fade"] = fade
-                    words += " fade" if fade else " nofade"
-                if volume is not None:
-                    words += " vol%d" % int(volume)
-                words += color_word
-                item["files"] = []
-                for i, s in enumerate(sounds):
-                    base = words + (" %d" % (i + 1) if len(sounds) > 1 else "")
-                    path, new = add_mp3(folder, base, s["src"])
-                    if not new:
-                        notes.append("%s reuses %s (saves space; the file-name fallback "
-                                     "won't show it there)." % (where, path))
-                    item["files"].append(path)
+                restart = b.get("restart")
+                if isinstance(restart, bool):  # only when set; else effects restart, music stops
+                    item["restart"] = restart
+                order = b.get("order")
+                if order in ("random", "sequence"):  # only when set; else the shuffle option
+                    item["order"] = order
+                item["files"] = [add_mp3(folder, file_base(clean_name(s.get("name"))), s["src"])[0]
+                                 for s in sounds]
             elif kind == "scene":
                 lines = [s for s in (b.get("scene") or []) if s.get("src")]
                 if not lines:
                     notes.append("%s (scene) has no sounds and was left out." % where)
                     continue
                 item["sounds"] = []
-                txt = []
                 for s in lines:
                     mode = s.get("mode") if s.get("mode") in ("loop", "once", "random") else "once"
-                    path, _ = add_mp3(folder, slug(clean_name(s.get("name")), color_names), s["src"])
+                    path, _ = add_mp3(folder, file_base(clean_name(s.get("name"))), s["src"])
                     vol = int(s.get("volume", 100))
                     entry = {"file": path, "volume": vol, "mode": mode}
-                    line_mode = mode
                     if mode == "random":
                         lo = int(s.get("min", 20))
                         hi = max(lo, int(s.get("max", 60)))
                         entry["min"], entry["max"] = lo, hi
-                        line_mode = "random %d-%d" % (lo, hi)
                     item["sounds"].append(entry)
-                    txt.append("%s, %d, %s" % (path[len(folder):], vol, line_mode))
                 steady = len([s for s in item["sounds"] if s["mode"] != "random"])
                 voices = 1 + int(settings.get("effect_voices", 2))
                 if steady > voices:
                     notes.append("%s: scene has %d steady sounds; only %d play at once."
                                  % (where, steady, voices))
-                name = unique(folder, "%02d scene %s%s" % (n, slug(label, color_names, "scene"),
-                                                         color_word), ".txt")
-                files.append({"zip": "samples/" + folder + name, "text": "\n".join(txt) + "\n"})
-            elif kind in boardspec.CONTROL_TYPES:
-                name = unique(folder, "%02d %s%s" % (n, kind, color_word), ".txt")
-                files.append({"zip": "samples/" + folder + name, "text": ""})
-            else:
+            elif kind not in boardspec.CONTROL_TYPES:
                 notes.append("%s has an unknown type %s and was left out." % (where, kind))
                 continue
             out_buttons.append(item)

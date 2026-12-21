@@ -101,6 +101,13 @@ still mostly works without the json.
   oldest fades out quickly to make room) or `"classic"` (one music voice that crossfades, effects on top).
 - `fade` on an effect or music button: `true` / `false`. Written only when the button differs from the
   `fades` option; missing = follow `fades`. File-name fallback: the words `nofade` / `fade`.
+- `play` on an effect or music button: `"once"` (normal), `"loop"` or `"playlist"` (all its files one
+  after another; needs 2+ files). Missing = the old rules (music: `loop`, or a playlist when it has several
+  files; effects: once). File-name fallback: the words `once` / `loop` / `playlist`.
+- `order`: `"random"` or `"sequence"` for a button with several files (next press and next playlist track).
+  Missing = the `shuffle` option. File-name fallback: `random` / `inorder`.
+- `restart`: `true` = a press while it plays starts it over; `false` = stops it. Missing = effects start
+  over, music stops. A looping effect always stops on a tap. File-name fallback: `restart` / `norestart`.
 - `welcome_show`: light show at power-on while `welcome.mp3` plays (about 5 s without it); a press only
   skips it. `idle_show`: light show after `idle_minutes` with no presses while nothing plays; a press
   stops it and does its job; replaces `idle_dim`. `show_effects`: which of `swirl`, `rainbow`, `sparkle`,

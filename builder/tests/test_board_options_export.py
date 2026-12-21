@@ -1,4 +1,4 @@
-"""boardspec and exporter: play mode, show effects, light show options and per-button fade.
+"""boardspec and exporter: play mode, show effects, light show options, per-button settings and file names.
 
 Also checks that every soundboard.json key the builder writes is one code.py reads.
 """
@@ -98,23 +98,55 @@ class ExporterTest(unittest.TestCase):
         self.assertIs(items[1]["fade"], False)
         self.assertIs(items[2]["fade"], True)
         self.assertNotIn("fade", items[3])
-        names = [f["zip"] for f in files]
-        self.assertTrue(any(n.startswith("samples/01 ") and " nofade" in n for n in names))
-        self.assertTrue(any(n.startswith("samples/02 ") and n.endswith(" fade.mp3") for n in names))
-        self.assertFalse(any(n.startswith("samples/03 ") and "fade" in n for n in names))
 
-    def test_label_words_fade_are_not_keywords(self):
-        buttons = {"4": {"type": "effect", "label": "Fade nofade boom", "sounds": [sound("x.mp3")]}}
-        _, files, _ = self.plan(buttons=buttons)
-        name = [f["zip"] for f in files if f["zip"].startswith("samples/04")][0]
-        self.assertEqual(name, "samples/04 boom.mp3")
+    def test_button_play_order_restart_only_when_set(self):
+        two = [sound("a.mp3"), sound("b.mp3")]
+        buttons = {
+            "1": {"type": "music", "sounds": two, "play": "playlist", "order": "sequence", "restart": True},
+            "2": {"type": "effect", "sounds": [sound("c.mp3")], "play": "loop", "restart": False},
+            "3": {"type": "music", "sounds": [sound("f.mp3"), sound("g.mp3")], "play": "once", "order": "random"},
+            "4": {"type": "effect", "sounds": [sound("d.mp3")]},
+            "5": {"type": "music", "sounds": [sound("e.mp3")], "play": "loop"},
+        }
+        setup, files, _ = self.plan(buttons=buttons)
+        items = {i["button"]: i for i in setup["banks"][0]["buttons"]}
+        self.assertEqual((items[1]["play"], items[1]["order"], items[1]["restart"]), ("playlist", "sequence", True))
+        self.assertIs(items[1]["loop"], False)
+        self.assertEqual((items[2]["play"], items[2]["restart"]), ("loop", False))
+        self.assertEqual((items[3]["play"], items[3]["order"]), ("once", "random"))
+        self.assertIs(items[5]["loop"], True)
+        for k in ("play", "order", "restart"):
+            self.assertNotIn(k, items[4])
 
-    def test_label_words_containing_fade_are_kept(self):
-        # the board only reads whole words, so "fadeout" is a plain word
-        buttons = {"5": {"type": "effect", "label": "Fadeout boom", "sounds": [sound("x.mp3")]}}
-        _, files, _ = self.plan(buttons=buttons)
-        name = [f["zip"] for f in files if f["zip"].startswith("samples/05")][0]
-        self.assertEqual(name, "samples/05 fadeout boom.mp3")
+    def test_files_named_by_their_sound_only(self):
+        buttons = {
+            "1": {"type": "music", "label": "Tavern", "color": "RED", "volume": 80, "loop": True,
+                  "fade": False, "sounds": [sound("Busy Tavern - Tabletop Audio.wav")]},
+            "2": {"type": "effect", "sounds": [sound("roar 1.mp3"), sound("roar 2.mp3")], "order": "sequence"},
+            "3": {"type": "effect", "sounds": [sound("roar 1.mp3")]},  # same sound: one copy
+            "4": {"type": "effect", "sounds": [{"src": "other/roar 1.mp3", "name": "roar 1.mp3"}]},
+            "5": {"type": "effect", "sounds": [sound("bad:name?*.mp3")]},
+            "32": {"type": "stop"},
+        }
+        setup, files, notes = self.plan(buttons=buttons)
+        names = sorted(f["zip"] for f in files)
+        self.assertEqual(names, ["samples/Busy Tavern - Tabletop Audio.mp3", "samples/bad name.mp3",
+                                 "samples/roar 1 2.mp3", "samples/roar 1.mp3", "samples/roar 2.mp3"])
+        items = {i["button"]: i for i in setup["banks"][0]["buttons"]}
+        self.assertEqual(items[1]["files"], ["Busy Tavern - Tabletop Audio.mp3"])
+        self.assertEqual(items[3]["files"], ["roar 1.mp3"])
+        self.assertEqual(items[4]["files"], ["roar 1 2.mp3"])
+        self.assertEqual(items[32]["type"], "stop")  # control buttons live in soundboard.json only
+        self.assertFalse([n for n in notes if "reuses" in n])
+
+    def test_banks_get_their_own_folders_and_scenes_no_text_file(self):
+        build = boardspec.default_build("b")
+        scene = {"type": "scene", "label": "Storm",
+                 "scene": [{"src": "lib/rain.mp3", "name": "rain.mp3", "mode": "loop", "volume": 70}]}
+        build["banks"] = [{"buttons": {"1": scene}}, {"buttons": {"1": {"type": "effect", "sounds": [sound("hit.mp3")]}}}]
+        setup, files, _ = exporter.build_plan(build, COLORS)
+        self.assertEqual(sorted(f["zip"] for f in files), ["samples/bank1/rain.mp3", "samples/bank2/hit.mp3"])
+        self.assertEqual(setup["banks"][0]["buttons"][0]["sounds"][0]["file"], "bank1/rain.mp3")
 
 
 if __name__ == "__main__":

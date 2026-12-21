@@ -22,9 +22,11 @@ OPTIONS = [
     ("hold_to_play", "Hold to play",
      "Effects marked 'hold' play only while the button is held.", True),
     ("shuffle", "Shuffle variants and playlists",
-     "Several sounds on one button play in random order. Off = in order.", True),
+     "Several sounds on one button play in random order. Off = in order. "
+     "A button's own Order setting wins.", True),
     ("playlists", "Music playlists",
-     "A music button with several sounds plays them one after another.", True),
+     "Buttons set to Playlist play their sounds one after another "
+     "(older builds: music with several sounds and no loop). Off = one sound per press.", True),
     ("scene_random", "Scene random sounds",
      "Scene sounds set to 'random' replay every few seconds.", True),
     ("banks", "Sound banks",
