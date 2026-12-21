@@ -189,5 +189,68 @@ class HttpGetTests(unittest.TestCase):
             common.http_get(self.base + "/short")
 
 
+class HttpDownloadTests(unittest.TestCase):
+    """http_download: same rules as http_get, but the body goes straight into a file."""
+
+    setUpClass = classmethod(HttpGetTests.setUpClass.__func__)
+    tearDownClass = classmethod(HttpGetTests.tearDownClass.__func__)
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, True))
+        self.dest = os.path.join(self.dir, ".part-x")
+
+    def test_lands_on_disk(self):
+        n = common.http_download(self.base + "/ok", self.dest, allowed_only=False)
+        self.assertEqual(n, 5000)
+        with open(self.dest, "rb") as f:
+            self.assertEqual(f.read(), b"x" * 5000)
+
+    def test_written_in_pieces_not_joined(self):
+        writes = []
+        real_open = open
+
+        def spy_open(path, mode="r", *a, **k):
+            f = real_open(path, mode, *a, **k)
+            if path == self.dest:
+                orig = f.write
+                f.write = lambda b: writes.append(len(b)) or orig(b)
+            return f
+
+        with mock.patch("builtins.open", spy_open):
+            common.http_download(self.base + "/ok", self.dest, allowed_only=False)
+        self.assertEqual(sum(writes), 5000)
+        self.assertLessEqual(max(writes), 65536)
+
+    def test_max_bytes_stops_and_removes(self):
+        with self.assertRaises(common.SourceError):
+            common.http_download(self.base + "/ok", self.dest, max_bytes=1000, allowed_only=False)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_short_body_removes(self):
+        with self.assertRaises(common.SourceError):
+            common.http_download(self.base + "/short", self.dest, allowed_only=False)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_deadline_removes(self):
+        t0 = time.monotonic()
+        with self.assertRaises(common.SourceError):
+            common.http_download(self.base + "/trickle", self.dest, timeout=1, allowed_only=False)
+        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_disallowed_refused_no_file(self):
+        with self.assertRaises(common.SourceError):
+            common.http_download(self.base + "/ok", self.dest, allowed_only=True)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_disallowed_redirect_refused(self):
+        only_start = lambda u: u.endswith("/start")
+        with mock.patch.object(common, "host_allowed", only_start):
+            with self.assertRaises(common.SourceError):
+                common.http_download(self.base + "/start", self.dest, allowed_only=True)
+        self.assertFalse(os.path.exists(self.dest))
+
+
 if __name__ == "__main__":
     unittest.main()

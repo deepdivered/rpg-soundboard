@@ -47,6 +47,15 @@ def fs_result(**kw):
     return r
 
 
+def fake_dl(data):
+    """Patch common.http_download so it 'downloads' data into the part file."""
+    def dl(url, dest, timeout=15, headers=None, *, allowed_only=False, max_bytes=None):
+        with open(dest, "wb") as f:
+            f.write(data)
+        return len(data)
+    return mock.patch.object(common, "http_download", side_effect=dl)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="sbcase-", dir=_BASE)
@@ -70,7 +79,7 @@ class Base(unittest.TestCase):
             r = self.client.get("/api/online/job/" + job)
             self.assertEqual(r.status_code, 200)
             st = r.get_json()
-            if st["state"] != "running":
+            if st["state"] not in ("running", "waiting"):
                 return st
             if time.monotonic() > end:
                 self.fail("job did not finish: %r" % st)
@@ -202,6 +211,39 @@ class ReadRouteTests(Base):
         self.assertIn("Ambience", d["types"])
 
 
+class CrashRouteTests(Base):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(server.app.logger, "exception")  # keep test output quiet
+        self.log = p.start()
+        self.addCleanup(p.stop)
+
+    def assert_plain_500(self, r):
+        self.assertEqual(r.status_code, 500)
+        self.assertEqual(r.mimetype, "application/json")
+        self.assertIn("error", r.get_json())
+        self.assertNotIn("boom", r.get_data(as_text=True))
+        self.assertTrue(self.log.called)
+
+    def test_archive_files_crash(self):
+        with mock.patch.object(archive, "files", side_effect=KeyError("boom")):
+            self.assert_plain_500(self.client.get("/api/online/archive-files?id=x"))
+
+    def test_info_crash(self):
+        with mock.patch.object(ytdlp, "info", side_effect=KeyError("boom")):
+            self.assert_plain_500(self.client.get("/api/online/info?source=youtube&id=" + "a" * 11))
+
+    def test_settings_crash(self):
+        with mock.patch.object(settings, "load", side_effect=KeyError("boom")):
+            self.assert_plain_500(self.client.get("/api/online/settings"))
+        with mock.patch.object(settings, "save", side_effect=OSError("boom")):
+            self.assert_plain_500(self.client.put("/api/online/settings", json={"freesound_key": "k" * 10}))
+
+    def test_update_crash(self):
+        with mock.patch.object(ytdlp, "update", side_effect=KeyError("boom")):
+            self.assert_plain_500(self.client.post("/api/online/update-ytdlp"))
+
+
 class SampleAudioTests(Base):
     def test_sample_audio_rejects_other_sources(self):
         r = self.client.get("/api/online/sample-audio?source=tta&id=12")
@@ -278,7 +320,7 @@ class SettingsRouteTests(Base):
 # ------------------------------------------------------------------ saving
 class SaveTests(Base):
     def test_save_flow(self):
-        with mock.patch.object(common, "http_get", return_value=MP3) as get:
+        with fake_dl(MP3) as get:
             st = self.save_ok(tta_result())
         self.assertEqual(st["state"], "done", st)
         self.assertFalse(st["existing"])
@@ -302,12 +344,12 @@ class SaveTests(Base):
         self.assertEqual(kw["max_bytes"], 300 * 1024 * 1024)
 
     def test_save_into_subfolder(self):
-        with mock.patch.object(common, "http_get", return_value=MP3):
+        with fake_dl(MP3):
             st = self.save_ok(tta_result(), subfolder="Taverns")
         self.assertEqual(st["saved"]["path"], "Fantasy/Ambience/Taverns/X - Tabletop Audio.mp3")
 
     def test_save_twice(self):
-        with mock.patch.object(common, "http_get", return_value=MP3):
+        with fake_dl(MP3):
             self.save_ok(tta_result())
             st = self.save_ok(tta_result())
         self.assertEqual(st["state"], "done")
@@ -319,9 +361,9 @@ class SaveTests(Base):
             self.assertEqual(len(f.read().splitlines()), 1)
 
     def test_same_title_different_sound_gets_2(self):
-        with mock.patch.object(common, "http_get", return_value=MP3):
+        with fake_dl(MP3):
             self.save_ok(tta_result())
-        with mock.patch.object(common, "http_get", return_value=MP3 + b"more"):
+        with fake_dl(MP3 + b"more"):
             st = self.save_ok(tta_result(id="13", sample_url="https://sounds.tabletopaudio.com/y.mp3"))
         self.assertFalse(st["existing"])
         self.assertEqual(st["saved"]["name"], "X - Tabletop Audio (2).mp3")
@@ -334,7 +376,9 @@ class SaveTests(Base):
                                    ("Fantasy", "Ambience", ".."), ("Fantasy", "Ambience", "a/b"),
                                    ("Fantasy", "Ambience", "/etc"), ("Fantasy", "Ambience", ".hid"),
                                    ("Fantasy", "Ambience", "_x"), ("Fantasy", "Ambience", "a\\b"),
-                                   ("", "Ambience", ""), ("Fantasy", "Ambience", "???")):
+                                   ("", "Ambience", ""), ("Fantasy", "Ambience", "???"),
+                                   ("Fantasy", "Ambience", ":_x"), ("Fantasy", "Ambience", "*.x"),
+                                   ("Fantasy", "Ambience", ' ". '), ("Fantasy", "Ambience", ":..")):
             r = self.post_save(tta_result(), setting=setting, kind=kind, subfolder=sub)
             self.assertEqual(r.status_code, 400, (setting, kind, sub))
             self.assertIn("error", r.get_json())
@@ -358,7 +402,7 @@ class SaveTests(Base):
             self.assertEqual(r.status_code, 400, res)
 
     def test_failed_save_leaves_nothing(self):
-        with mock.patch.object(common, "http_get", side_effect=SourceError("could not reach the site")):
+        with mock.patch.object(common, "http_download", side_effect=SourceError("could not reach the site")):
             st = self.save_ok(tta_result())
         self.assertEqual(st["state"], "error")
         self.assertIn("could not reach the site", st["message"].lower())
@@ -368,7 +412,7 @@ class SaveTests(Base):
         self.assertNotIn("credits.txt", names)
 
     def test_unexpected_crash_is_plain(self):
-        with mock.patch.object(common, "http_get", side_effect=ZeroDivisionError("x")):
+        with mock.patch.object(common, "http_download", side_effect=ZeroDivisionError("x")):
             st = self.save_ok(tta_result())
         self.assertEqual(st["state"], "error")
         self.assertNotIn("Traceback", st["message"])
@@ -377,7 +421,7 @@ class SaveTests(Base):
         self.assertFalse([n for n in self.files_in("Fantasy", "Ambience") if n.startswith(".part-")])
 
     def test_refuses_long_known_duration_without_download(self):
-        with mock.patch.object(common, "http_get") as get:
+        with mock.patch.object(common, "http_download") as get:
             st = self.save_ok(tta_result(duration=3 * 3600 + 1))
         self.assertEqual(st["state"], "error")
         self.assertIn("3 hours", st["message"])
@@ -385,7 +429,7 @@ class SaveTests(Base):
 
     def test_bad_duration_counts_as_unknown_then_measured(self):
         for dur in (float("nan"), float("inf"), -5, "long", True):
-            with self.subTest(dur=dur), mock.patch.object(common, "http_get", return_value=MP3), \
+            with self.subTest(dur=dur), fake_dl(MP3), \
                     mock.patch.object(save, "probe", return_value=4 * 3600.0):
                 st = self.save_ok(tta_result(duration=dur, title="T%s" % dur))
             self.assertEqual(st["state"], "error")
@@ -393,7 +437,7 @@ class SaveTests(Base):
         self.assertEqual([n for n in self.files_in("Fantasy", "Ambience") if n != "credits.txt"], [])
 
     def test_unreadable_file_refused(self):
-        with mock.patch.object(common, "http_get", return_value=b"<html>"), \
+        with fake_dl(b"<html>"), \
                 mock.patch.object(save, "probe", return_value=None):
             st = self.save_ok(tta_result())
         self.assertEqual(st["state"], "error")
@@ -401,7 +445,7 @@ class SaveTests(Base):
 
     def test_too_big_refused(self):
         with mock.patch.object(save, "MAX_BYTES", 10), \
-                mock.patch.object(common, "http_get", return_value=MP3):
+                fake_dl(MP3):
             st = self.save_ok(tta_result())
         self.assertEqual(st["state"], "error")
         self.assertIn("300 MB", st["message"])
@@ -418,7 +462,7 @@ class SaveTests(Base):
         res = make_result(source="Internet Archive", id="item/a.ogg", title="Wind", creator="c",
                           duration=30, license="CC BY", page_url="https://archive.org/details/item",
                           sample_url="https://ia800.us.archive.org/item/a.ogg", ext="ogg", free=True)
-        with mock.patch.object(common, "http_get", return_value=b"OggS"), \
+        with fake_dl(b"OggS"), \
                 mock.patch.object(save, "to_mp3", side_effect=fake_convert):
             st = self.save_ok(res)
         self.assertEqual(st["state"], "done", st)
@@ -434,7 +478,7 @@ class SaveTests(Base):
             raise SourceError("ffmpeg could not read that file")
 
         res = fs_result(ext="wav", sample_url="https://cdn.freesound.org/x.wav")
-        with mock.patch.object(common, "http_get", return_value=b"RIFF"), \
+        with fake_dl(b"RIFF"), \
                 mock.patch.object(save, "to_mp3", side_effect=bad_convert):
             st = self.save_ok(res)
         self.assertEqual(st["state"], "error")
@@ -453,7 +497,7 @@ class SaveTests(Base):
         res = make_result(source="YouTube", id="a" * 11, title="Tavern music", creator="chan",
                           duration=None, license="unknown", page_url="https://evil.example/")
         with mock.patch.object(ytdlp, "download", side_effect=fake_download), \
-                mock.patch.object(common, "http_get") as get:
+                mock.patch.object(common, "http_download") as get:
             st = self.save_ok(res, kind="Music")
         self.assertEqual(st["state"], "done", st)
         get.assert_not_called()
@@ -476,6 +520,79 @@ class SaveTests(Base):
         self.assertEqual(st["state"], "error")
         self.assertIn("3 hours", st["message"])
         self.assertEqual(self.files_in("Fantasy", "Ambience"), [])
+
+    def test_download_writes_then_fails_leaves_nothing(self):
+        def dl(url, dest, **kw):
+            with open(dest, "wb") as f:
+                f.write(b"half")
+            raise SourceError("the download was cut short")
+
+        with mock.patch.object(common, "http_download", side_effect=dl):
+            st = self.save_ok(tta_result())
+        self.assertEqual(st["state"], "error")
+        self.assertEqual(self.files_in("Fantasy", "Ambience"), [])
+
+    def test_two_jobs_run_one_at_a_time(self):
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        lock = threading.Lock()
+        running = [0, 0]  # now, most at once
+
+        def dl(url, dest, **kw):
+            with lock:
+                running[0] += 1
+                running[1] = max(running[1], running[0])
+            entered.set()
+            release.wait(5)
+            with open(dest, "wb") as f:
+                f.write(url.encode())
+            with lock:
+                running[0] -= 1
+            return 1
+
+        with mock.patch.object(common, "http_download", side_effect=dl):
+            a = self.post_save(tta_result(title="A")).get_json()["job"]
+            self.assertTrue(entered.wait(5))
+            b = self.post_save(tta_result(title="B", sample_url="https://sounds.tabletopaudio.com/b.mp3")
+                               ).get_json()["job"]
+            end = time.monotonic() + 5
+            while True:
+                st = self.client.get("/api/online/job/" + b).get_json()
+                if st["state"] == "waiting" or time.monotonic() > end:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(st["state"], "waiting")
+            self.assertEqual(st["message"], "Waiting for another save to finish…")
+            self.assertEqual(self.client.get("/api/online/job/" + a).get_json()["state"], "running")
+            release.set()
+            self.assertEqual(self.wait_job(a)["state"], "done")
+            self.assertEqual(self.wait_job(b)["state"], "done")
+        self.assertEqual(running[1], 1)
+
+    def test_double_click_gives_existing(self):
+        with fake_dl(MP3):
+            j1 = self.post_save(tta_result()).get_json()["job"]
+            j2 = self.post_save(tta_result()).get_json()["job"]
+            s1, s2 = self.wait_job(j1), self.wait_job(j2)
+        self.assertEqual(sorted([s1["existing"], s2["existing"]]), [False, True])
+        self.assertEqual(self.files_in("Fantasy", "Ambience"),
+                         ["X - Tabletop Audio.mp3", "credits.txt"])
+
+    def test_sweep_runs_off_the_request(self):
+        threads = []
+        done = threading.Event()
+
+        def rec(root):
+            threads.append(threading.current_thread().name)
+            done.set()
+            return 0
+
+        with mock.patch.object(save, "sweep_once", side_effect=rec), fake_dl(MP3):
+            st = self.save_ok(tta_result())
+            self.assertTrue(done.wait(5))
+        self.assertEqual(st["state"], "done")
+        self.assertNotEqual(threads[0], threading.current_thread().name)
 
     def test_unknown_job(self):
         r = self.client.get("/api/online/job/nope")

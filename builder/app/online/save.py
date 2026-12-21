@@ -33,6 +33,9 @@ YTDL = ".ytdl-"
 _EXT = re.compile(r"[a-z0-9]{1,5}")
 _SUB_BAD = re.compile(r'[:*?"<>|\x00-\x1f\x7f]')
 _SAVE_LOCK = threading.Lock()
+# Only one download/convert at a time: the container has 1 GB of memory and the disk is shared.
+_HEAVY = threading.BoundedSemaphore(1)
+WAITING = "Waiting for another save to finish…"
 _SWEPT = set()
 _SWEEP_LOCK = threading.Lock()
 
@@ -59,7 +62,8 @@ class JobStore:
             self._jobs[jid] = {"state": "running", "percent": 0, "message": "Saving…",
                                "saved": None, "existing": False, "_t": time.time()}
             if len(self._jobs) > KEEP_JOBS:
-                done = sorted((j["_t"], k) for k, j in self._jobs.items() if j["state"] != "running")
+                done = sorted((j["_t"], k) for k, j in self._jobs.items()
+                              if j["state"] in ("done", "error"))
                 for _, k in done[: len(self._jobs) - KEEP_JOBS]:
                     del self._jobs[k]
         return jid
@@ -140,8 +144,9 @@ def target_folder(root, setting, kind, subfolder):
         if sub:
             if "/" in sub or "\\" in sub or sub[0] in "._" or os.path.isabs(sub):
                 raise TargetError("a subfolder name can't have / or \\ or start with . or _")
-            sub = re.sub(r"\s+", " ", _SUB_BAD.sub("", sub)).strip()[:100].strip(" .")
-            if not sub or sub in (".", ".."):
+            sub = re.sub(r"\s+", " ", _SUB_BAD.sub("", sub)).strip()[:100].rstrip(" .")
+            # check again: removing characters can leave an empty name or one starting with . or _
+            if not sub or sub[0] in "._" or sub in (".", ".."):
                 raise TargetError("that subfolder name can't be used")
             parts.append(sub)
     base = os.path.realpath(root)
@@ -183,6 +188,7 @@ def start(job_store, result, target_dir, *, data_dir="/data", library_root="/lib
           label="Sound library"):
     """Start saving result (already checked with check_result) into target_dir. Returns the job id."""
     jid = job_store.new()
+    job_store.update(jid, state="waiting", message=WAITING)
     t = threading.Thread(target=run, name="save-" + jid, daemon=True,
                          args=(job_store, jid, result, target_dir, data_dir, library_root, label))
     t.start()
@@ -233,7 +239,13 @@ def run(job_store, jid, r, folder, data_dir, root, label):
     part = os.path.join(folder, PART + jid)
     conv = part + "-mp3"
     try:
-        _run(job_store, jid, r, folder, data_dir, root, label, part, conv)
+        sweep_once(root)
+    except Exception:
+        pass
+    try:
+        with _HEAVY:
+            job_store.update(jid, state="running", message="Saving…")
+            _run(job_store, jid, r, folder, data_dir, root, label, part, conv)
     except SourceError as e:
         msg = str(e).strip() or FAILED
         job_store.update(jid, state="error", message=msg[0].upper() + msg[1:], saved=None)
@@ -258,11 +270,8 @@ def _run(job_store, jid, r, folder, data_dir, root, label, part, conv):
         ytdlp.download(data_dir, SITES[r["source"]], r["id"], part, progress)
         made = part
     else:
-        data = common.http_get(r["sample_url"], timeout=HTTP_TIMEOUT, allowed_only=True,
-                               max_bytes=MAX_BYTES)
-        with open(part, "wb") as f:
-            f.write(data)
-        del data
+        common.http_download(r["sample_url"], part, timeout=HTTP_TIMEOUT, allowed_only=True,
+                             max_bytes=MAX_BYTES)
         made = part
         job_store.update(jid, percent=80)
         if r["ext"] != "mp3":
@@ -292,13 +301,14 @@ def _run(job_store, jid, r, folder, data_dir, root, label, part, conv):
             return
         dest = common.unique_path(folder, name)
         os.rename(made, dest)
-    os.chmod(dest, 0o664)
-    saved = _saved(dest, root, label, seconds)
-    message = "Saved to " + saved["path"]
-    try:
-        common.append_credits(folder, r, datetime.date.today().isoformat())
-    except OSError:
-        message += " (but the credits line could not be written)"
+        os.chmod(dest, 0o664)
+        saved = _saved(dest, root, label, seconds)
+        message = "Saved to " + saved["path"]
+        # credits inside the lock, so a second save of the same sound sees this one
+        try:
+            common.append_credits(folder, r, datetime.date.today().isoformat())
+        except OSError:
+            message += " (but the credits line could not be written)"
     job_store.update(jid, state="done", percent=100, existing=False, saved=saved, message=message)
 
 

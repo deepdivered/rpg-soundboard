@@ -395,6 +395,26 @@ def err(message, code):
     return jsonify({"error": message}), code
 
 
+ONLINE_FAILED = "Something went wrong on the server. Please try again."
+
+
+def plain_errors(fn):
+    """Any unexpected crash in an online route becomes a short JSON message, not an HTML page."""
+    import functools
+    from werkzeug.exceptions import HTTPException
+
+    @functools.wraps(fn)
+    def wrapper(*a, **k):
+        try:
+            return fn(*a, **k)
+        except HTTPException:
+            raise
+        except Exception:
+            app.logger.exception("online route %s failed", fn.__name__)
+            return err(ONLINE_FAILED, 500)
+    return wrapper
+
+
 def page_arg(raw):
     """page from the query string: a whole number from 1 to MAX_PAGE (anything odd -> 1)."""
     try:
@@ -429,6 +449,7 @@ def source_error(src, exc):
 
 
 @app.get("/api/online/search")
+@plain_errors
 def online_search():
     q = re.sub(r"\s+", " ", request.args.get("q", "")).strip()[:200]
     if not q:
@@ -476,6 +497,7 @@ def online_search():
 
 
 @app.get("/api/online/archive-files")
+@plain_errors
 def online_archive_files():
     try:
         return jsonify(archive.files(request.args.get("id", "")))
@@ -497,6 +519,7 @@ def yt_site_and_id():
 
 
 @app.get("/api/online/sample-audio")
+@plain_errors
 def online_sample_audio():
     picked = yt_site_and_id()
     if picked is None:
@@ -523,6 +546,7 @@ def online_sample_audio():
 
 
 @app.get("/api/online/info")
+@plain_errors
 def online_info():
     picked = yt_site_and_id()
     if picked is None:
@@ -534,6 +558,7 @@ def online_info():
 
 
 @app.post("/api/online/save")
+@plain_errors
 def online_save():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
@@ -547,7 +572,6 @@ def online_save():
                                     body.get("subfolder"))
     except save.TargetError as exc:
         return err(str(exc), 400)
-    save.sweep_once(LIBRARY)
     job = save.start(JOBS, result, folder, data_dir=DATA, library_root=LIBRARY,
                      label=LIBRARY_LABEL)
     return jsonify({"job": job})
@@ -562,11 +586,13 @@ def online_job(job_id):
 
 
 @app.get("/api/online/settings")
+@plain_errors
 def online_settings():
     return jsonify(settings.public(settings.load(DATA)))
 
 
 @app.put("/api/online/settings")
+@plain_errors
 def online_settings_put():
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or "freesound_key" not in body:
@@ -589,6 +615,7 @@ def online_settings_put():
 
 
 @app.post("/api/online/update-ytdlp")
+@plain_errors
 def online_update_ytdlp():
     try:
         version = ytdlp.update(DATA)
@@ -602,6 +629,7 @@ def online_update_ytdlp():
 
 
 @app.get("/api/library-folders")
+@plain_errors
 def library_folders():
     return jsonify(online_common.library_folders(LIBRARY))
 

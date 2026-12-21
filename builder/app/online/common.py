@@ -131,12 +131,11 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def http_get(url, timeout=15, headers=None, *, allowed_only=False, max_bytes=None):
-    """GET a URL and return the bytes. Any failure becomes SourceError.
+def _fetch(url, timeout, headers, allowed_only, max_bytes, sink):
+    """GET url and hand each piece of the body to sink(bytes). Returns the byte count.
 
-    allowed_only: the URL and every redirect must pass host_allowed() (use for downloads).
-    max_bytes: raise SourceError if the body is bigger.
-    timeout is also a total time limit for the whole read.
+    Shared by http_get and http_download so both keep the same rules: allow-list on the URL and
+    every redirect, max_bytes cap, total time limit, cut-short check, failures -> SourceError.
     """
     if allowed_only and not host_allowed(url):
         raise SourceError("that address is not on the list of sites we download from")
@@ -147,25 +146,60 @@ def http_get(url, timeout=15, headers=None, *, allowed_only=False, max_bytes=Non
     deadline = time.monotonic() + timeout
     try:
         with opener.open(req, timeout=timeout) as resp:
-            chunks = []
             total = 0
             while True:
                 if time.monotonic() > deadline:
                     raise SourceError("the site was too slow")
-                chunk = resp.read1(4096)  # returns as soon as any data arrives
+                chunk = resp.read1(65536)  # returns as soon as any data arrives
                 if not chunk:
                     break
                 total += len(chunk)
                 if max_bytes is not None and total > max_bytes:
                     raise SourceError("the file is bigger than the allowed size")
-                chunks.append(chunk)
+                try:
+                    sink(chunk)
+                except OSError as e:  # disk full etc.: not the site's fault
+                    raise SourceError("could not write the downloaded file (%s)" % e.strerror)
             expected = resp.headers.get("Content-Length")
             if expected and expected.isdigit() and int(expected) != total:
                 raise SourceError("the download was cut short")
-            return b"".join(chunks)
+            return total
     except SourceError:
         raise
     except urllib.error.HTTPError as e:
         raise SourceError("the site answered with an error (%s)" % e.code)
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         raise SourceError("could not reach the site (%s)" % e)
+
+
+def http_get(url, timeout=15, headers=None, *, allowed_only=False, max_bytes=None):
+    """GET a URL and return the bytes. Any failure becomes SourceError.
+
+    allowed_only: the URL and every redirect must pass host_allowed() (use for downloads).
+    max_bytes: raise SourceError if the body is bigger.
+    timeout is also a total time limit for the whole read.
+    For big files use http_download, which never holds the whole body in memory.
+    """
+    chunks = []
+    _fetch(url, timeout, headers, allowed_only, max_bytes, chunks.append)
+    return b"".join(chunks)
+
+
+def http_download(url, dest_path, timeout=15, headers=None, *, allowed_only=True, max_bytes=None):
+    """GET a URL straight into dest_path, piece by piece (same rules as http_get).
+
+    Returns the number of bytes written. On any failure dest_path is removed and SourceError raised.
+    """
+    if allowed_only and not host_allowed(url):
+        raise SourceError("that address is not on the list of sites we download from")
+    try:
+        with open(dest_path, "wb") as f:
+            return _fetch(url, timeout, headers, allowed_only, max_bytes, f.write)
+    except BaseException as e:
+        try:
+            os.remove(dest_path)
+        except OSError:
+            pass
+        if isinstance(e, OSError):
+            raise SourceError("could not write the downloaded file (%s)" % e.strerror)
+        raise
