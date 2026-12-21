@@ -745,11 +745,13 @@ const Sim = (() => {
     }
     $("#simBank").textContent = String(cur + 1) + " of " + banks().length;
     $("#simVol").textContent = Math.round(master * 100) + "%" + (talk < 0.99 ? " (ducked)" : "");
+    $("#simUnlock").classList.toggle("hidden", !ctx || ctx.state === "running");
     const dg = $("#simDiag");
     if (dg) dg.textContent = `Browser sound: ${ctx ? ctx.state : "not started"}${diag.tap ? ` · last tap: ${diag.tap} → ${diag.result}` : ""}`;
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
   $("#simReset").onclick = () => { reset(); drawBoard(); };
+  $("#simUnlock").onclick = () => { if (ctx) ctx.resume().then(() => $("#simUnlock").classList.add("hidden")); };
   ["pointerup", "touchend", "click", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (ctx && ctx.state !== "running") ctx.resume(); }, { capture: true, passive: true }));
   return { open, reset, preload, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
 })();
