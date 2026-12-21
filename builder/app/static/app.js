@@ -159,6 +159,37 @@ async function openBuild(id, tab) {
   setTabsEnabled();
   showTab(tab || "board");
 }
+// ---- import a board: its files (picked drive folder or a zip) become a new build
+const BOARD_FILE = /(^|\/)(soundboard\.json|soundboard\.txt|welcome\.(mp3|wav)|samples\/.+\.(mp3|wav|txt))$/i;
+$("#importBoard").onclick = () => { $("#importBox").classList.toggle("hidden"); $("#importMsg").textContent = ""; };
+$("#importCancel").onclick = () => $("#importBox").classList.add("hidden");
+$("#importDrive").onclick = () => $("#importDirIn").click();
+$("#importZip").onclick = () => $("#importZipIn").click();
+async function importBoard(files, isZip) {
+  const msg = $("#importMsg");
+  const keep = isZip ? files : files.filter((f) => BOARD_FILE.test(f.webkitRelativePath || f.name));
+  if (!keep.length) { msg.className = "small bad"; msg.textContent = "No board files there. Pick the CIRCUITPY drive itself (it has a samples folder)."; return; }
+  const name = prompt("Name for the new build", "My board (imported)");
+  if (name === null) return;
+  const fd = new FormData();
+  fd.append("name", name || "My board (imported)");
+  for (const f of keep) fd.append("files", f, f.webkitRelativePath || f.name);
+  msg.className = "small"; msg.textContent = `Copying ${keep.length} file${keep.length === 1 ? "" : "s"} to hal9000…`;
+  try {
+    const r = await fetch("/api/import", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Import failed");
+    const btns = d.build.banks.reduce((n, b) => n + Object.keys(b.buttons).length, 0);
+    msg.className = "small";
+    msg.textContent = `Imported ${btns} buttons and ${d.sounds} sounds (read from ${d.source}).` + (d.notes.length ? " Notes: " + d.notes.join(" ") : "");
+    await renderBuilds();
+    if (d.notes.length) alert("Imported. A few things to know:\n\n" + d.notes.join("\n"));
+    await openBuild(d.build.id, "board");
+  } catch (e) { msg.className = "small bad"; msg.textContent = e.message; }
+}
+$("#importDirIn").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importBoard(f, false); };
+$("#importZipIn").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importBoard(f, true); };
+
 $("#newBuild").onclick = async () => {
   const name = prompt("Name for the new build", "Game night");
   if (name == null) return;

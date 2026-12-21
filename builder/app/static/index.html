@@ -33,6 +33,21 @@
     <div class="row">
       <h2>Saved builds</h2>
       <button id="newBuild" class="primary">+ New build</button>
+      <button id="importBoard">📥 Import from board</button>
+    </div>
+    <div id="importBox" class="panel hidden">
+      <p><b>Import from board</b>: makes a new build from what's on your soundboard now (its sounds,
+        colors and which button does what), with all the new options.</p>
+      <p class="small">On a computer: plug the board in and pick the <b>CIRCUITPY</b> drive. On a phone:
+        pick a zip of the drive.</p>
+      <div class="row">
+        <button id="importDrive" class="primary">Pick the CIRCUITPY drive</button>
+        <button id="importZip">Pick a zip</button>
+        <button id="importCancel">Cancel</button>
+      </div>
+      <input type="file" id="importDirIn" webkitdirectory multiple class="hidden">
+      <input type="file" id="importZipIn" accept=".zip,application/zip" class="hidden">
+      <div id="importMsg" class="small"></div>
     </div>
     <table class="list" id="buildList"></table>
     <p class="hint">A build is one setup of the board: every button, sound and option. Builds are saved on hal9000.

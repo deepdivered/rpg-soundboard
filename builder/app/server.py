@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import threading
 import time
+import zipfile
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
@@ -26,6 +27,7 @@ import concurrent.futures
 
 import boardspec
 import exporter
+import importer
 from online import archive, common as online_common, freesound, save, settings, tta, ytdlp
 
 DATA = os.environ.get("DATA_DIR", "/data")
@@ -320,6 +322,119 @@ def download_zip(build_id):
 
 
 # ------------------------------------------------------------------ sounds
+# ------------------------------------------------------------------ import a board
+BOARD_FILE = re.compile(r"(soundboard\.json|soundboard\.txt|welcome\.(mp3|wav)|samples/.+\.(mp3|wav|txt))",
+                        re.IGNORECASE)
+
+
+def add_to_library(path, name):
+    """Copy one sound into the app's sound library. Returns its build entry, or None."""
+    ext = os.path.splitext(name)[1].lower()
+    lid = secrets.token_hex(6)
+    dest = os.path.join(DATA, "library", lid + ext)
+    shutil.copyfile(path, dest)
+    dur = probe_duration(dest)
+    if dur is None:
+        os.remove(dest)
+        return None
+    item = {"id": lid, "name": name, "ext": ext, "bytes": os.path.getsize(dest),
+            "duration": dur, "uploaded": now()}
+    with LOCK:
+        idx = library_index()
+        idx.append(item)
+        write_json(os.path.join(DATA, "library", "index.json"), idx)
+    return {"src": "lib:" + lid, "name": name, "duration": dur}
+
+
+@app.post("/api/import")
+def import_board():
+    """The files of a board (the CIRCUITPY drive picked as a folder, or a zip of it) -> a new build."""
+    work = os.path.join(DATA, "cache", "import-" + secrets.token_hex(6))
+    os.makedirs(work)
+    try:
+        got = {}  # board path -> file on disk
+        uploads = request.files.getlist("files")
+        if len(uploads) == 1 and (uploads[0].filename or "").lower().endswith(".zip"):
+            with zipfile.ZipFile(uploads[0].stream) as z:
+                names = [n for n in z.namelist() if not n.endswith("/")]
+                for raw, rel in importer.strip_top(names).items():
+                    if ".." in rel.split("/") or rel.startswith("/") or not BOARD_FILE.fullmatch(rel):
+                        continue
+                    dest = os.path.join(work, "f%d" % len(got))
+                    with z.open(raw) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    got[rel] = dest
+        else:
+            named = {(f.filename or "").replace("\\", "/"): f for f in uploads}
+            for raw, rel in importer.strip_top(list(named)).items():
+                if ".." in rel.split("/") or rel.startswith("/") or not BOARD_FILE.fullmatch(rel):
+                    continue
+                dest = os.path.join(work, "f%d" % len(got))
+                named[raw].save(dest)
+                got[rel] = dest
+    except zipfile.BadZipFile:
+        shutil.rmtree(work, True)
+        return err("That zip couldn't be opened.", 400)
+    try:
+        if not got:
+            return err("No board files found. Pick the CIRCUITPY drive (or a zip of it).", 400)
+
+        def read(rel):
+            with open(got[rel], encoding="utf-8", errors="replace") as f:
+                return f.read()
+
+        plan = importer.read_board(set(got), read, color_names())
+        notes = list(plan["notes"])
+        copied = {}
+
+        def sound(rel):
+            if rel not in copied:
+                copied[rel] = add_to_library(got[rel], rel.rsplit("/", 1)[-1])
+                if copied[rel] is None:
+                    notes.append("%s couldn't be read as a sound, so it was left out." % rel)
+            return copied[rel]
+
+        b = boardspec.default_build((request.form.get("name") or "Imported board").strip()[:80])
+        for part in ("options", "settings", "colors"):
+            for k, v in plan[part].items():
+                if k not in b[part] or type(v) is type(b[part][k]) or \
+                        (isinstance(v, (int, float)) and isinstance(b[part][k], (int, float))):
+                    b[part][k] = v
+        b["banks"] = []
+        for bank in plan["banks"]:
+            buttons = {}
+            for n, x in bank["buttons"].items():
+                y = {k: v for k, v in x.items() if k not in ("sounds", "scene")}
+                if "sounds" in x:
+                    y["sounds"] = [e for e in (sound(p) for p in x["sounds"]) if e]
+                    if not y["sounds"]:
+                        continue
+                    if y["type"] == "music":
+                        y["loop"] = y.get("play") == "loop"
+                if "scene" in x:
+                    y["scene"] = []
+                    for s in x["scene"]:
+                        e = sound(s["path"])
+                        if e:
+                            y["scene"].append(dict(e, **{k: v for k, v in s.items() if k != "path"}))
+                    if not y["scene"]:
+                        continue
+                buttons[n] = y
+            b["banks"].append({"buttons": buttons})
+        if plan["welcome"]:
+            b["welcome"] = sound(plan["welcome"])
+        if not any(bank["buttons"] for bank in b["banks"]):
+            return err("No buttons found on that board. " + " ".join(notes[:3]), 400)
+        b["id"] = new_id()
+        b["created"] = b["updated"] = now()
+        b["imported_from"] = plan["source"]
+        write_json(build_path(b["id"]), b)
+        return jsonify({"build": b, "source": plan["source"], "notes": notes,
+                        "sounds": len([c for c in copied.values() if c])})
+    finally:
+        shutil.rmtree(work, True)
+
+
 @app.get("/api/library")
 def get_library():
     return jsonify(sorted(library_index(), key=lambda x: x.get("uploaded", ""), reverse=True))
