@@ -19,27 +19,48 @@ import adafruit_trellism4
 import color_names
 from color_names import *  # pylint: disable=wildcard-import,unused-wildcard-import
 
-# ---------------------------------------------------------------------------
-# Settings you can change
-# ---------------------------------------------------------------------------
-SAMPLE_FOLDER = "/samples/"   # folder that holds the MP3s
-SAMPLE_RATE = 22050           # every MP3 in /samples must use this rate
-EFFECT_VOICES = 2             # sound effects that can play at once (set 1 if it stutters)
+# ===========================================================================
+# SETTINGS YOU CAN CHANGE
+# Edit the numbers or colors after the = sign, save, and the board restarts.
+# Volumes go from 0.0 (silent) to 1.0 (full).
+# Colors are names from color_names.py: RED, ORANGE, YELLOW, GREEN, AQUA,
+# TEAL, SKY, BLUE, PURPLE, LILAC, PINK, CHERRY, WHITE.
+# ===========================================================================
 
-MUSIC_LEVEL = 0.5             # normal music volume (1.0 = full). A "vol" word in a name overrides it
-EFFECT_LEVEL = 1.0            # effect volume when the name has no "vol"
-DUCK_SHARE = 0.4              # music drops to this share of its volume under an effect
-FADE_STEP = 0.01              # fade speed (smaller = slower fades)
-HOLD_TIME = 0.6               # seconds to hold an effect button to loop it
+# --- Volume ---
+MUSIC_LEVEL = 0.5     # Normal music volume. 1.0 = full, 0.5 = half (try 0.4 to 1.0).
+                      # A "vol" word in a file name (like vol80) overrides this.
+EFFECT_LEVEL = 1.0    # Normal effect volume (try 0.6 to 1.0).
+DUCK_SHARE = 0.4      # How far music dips while an effect plays.
+                      # 0.4 = drops to 40% of its volume. 1.0 = no dip. 0.0 = silent.
 
-BRIGHTNESS = 0.1              # button light brightness
-PLAYING_COLOR = WHITE         # button color while its sound plays
-LOOP_COLOR = YELLOW           # button color while an effect loops
-BAD_FILE_COLOR = RED          # buttons with unplayable files blink this color
-EFFECT_COLOR = ORANGE         # effect buttons with no color in the name
-MUSIC_COLOR = PURPLE          # music buttons with no color in the name
-STOP_COLOR = RED              # stop-all button with no color in the name
-INTRO_SWIRL = [RED, GREEN, BLUE]  # colors for the welcome swirl
+# --- Timing ---
+FADE_STEP = 0.01      # Fade speed for music fade in, fade out and dips.
+                      # 0.01 = about 1 second fade. 0.005 = slower, 0.02 = faster.
+HOLD_TIME = 0.6       # Seconds to hold an effect button before it loops (try 0.4 to 1.0).
+
+# --- How many sounds at once ---
+EFFECT_VOICES = 2     # Effects that can play at the same time over the music.
+                      # Set 1 if playback stutters. 3 may work but is untested.
+
+# --- Button lights ---
+BRIGHTNESS = 0.1      # Light brightness. 0.05 = dim, 0.3 = bright (higher uses more power).
+EFFECT_COLOR = ORANGE # Effect buttons with no color word in the file name.
+MUSIC_COLOR = PURPLE  # Music buttons with no color word in the file name.
+STOP_COLOR = RED      # Stop-all button with no color word in the file name.
+PLAYING_COLOR = WHITE # A button while its sound plays.
+LOOP_COLOR = YELLOW   # An effect button while it loops.
+BAD_FILE_COLOR = RED  # Blinks on buttons whose files can't be played.
+INTRO_SWIRL = [RED, GREEN, BLUE]  # Colors of the welcome swirl. Use 2 or more.
+
+# --- Files ---
+SAMPLE_FOLDER = "/samples/"  # Folder on the board that holds the MP3s.
+SAMPLE_RATE = 22050          # Every MP3 must be this rate. Only change it if you
+                             # convert all your files to a new rate too.
+
+# ===========================================================================
+# END OF SETTINGS. Nothing below needs editing.
+# ===========================================================================
 
 CHANNELS = 2                  # output is stereo: one channel per speaker
 # CircuitPython 10 and newer play mono MP3s on both speakers.
