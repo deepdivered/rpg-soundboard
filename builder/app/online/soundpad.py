@@ -28,7 +28,10 @@ CONTROL_LABELS = {"stop": "Stop all", "voldown": "Vol -", "volup": "Vol +", "duc
 SOUND_SLOTS = 27      # buttons 1-27 hold sounds (and scenes) on every bank
 MAX_BANKS = 3
 MAX_SCENES = 4
-EVENTS_PER_SCENE = 3  # random sounds in each made-up scene
+EVENTS_PER_SCENE = 6  # random sounds in each made-up scene
+SHORT_EVENT = 5       # seconds: events this short come more often
+SHORT_WAIT = (15, 40)
+LONG_WAIT = (30, 90)
 
 # which sound-library setting folder each pad goes in (others: "Any setting")
 SETTING = {
@@ -221,9 +224,14 @@ def layout(name, buttons, sounds):
             tune = tunes[scenes % len(tunes)]
             parts.append(dict(tune["sounds"][0], mode="loop", volume=volume_of(tune["gain"])))
             label += " + " + tune["label"]
-        for k in range(min(EVENTS_PER_SCENE, len(events))):  # they take turns; wait blank: 20-60 s
+        # events in two groups (same wait = one group, played like one button pressed again
+        # and again): short sounds come often, longer ones now and then
+        for k in range(min(EVENTS_PER_SCENE, len(events))):
             ev = events[(scenes * EVENTS_PER_SCENE + k) % len(events)]
-            parts.append(dict(ev["sounds"][0], mode="random", volume=volume_of(ev["gain"])))
+            short = (ev["sounds"][0].get("duration") or 0) <= SHORT_EVENT
+            lo, hi = SHORT_WAIT if short else LONG_WAIT
+            parts.append(dict(ev["sounds"][0], mode="random", volume=volume_of(ev["gain"]),
+                              min=lo, max=hi))
         banks[-1]["buttons"][str(n)] = {"type": "scene", "label": label[:40], "color": "GREEN",
                                         "scene": parts}
         scenes += 1
