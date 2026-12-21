@@ -74,6 +74,16 @@ class SearchTests(unittest.TestCase):
         by_tag = self._search("fantasy nature")
         self.assertEqual({r["title"] for r in by_tag}, {"Bubbling Pools", "Cave of Time"})
 
+    def test_search_matches_word_starts_only(self):
+        entries = [{"num": n, "title": t, "tags": tags, "mp3": "https://sounds.tabletopaudio.com/%d.mp3" % n}
+                   for n, t, tags in ((1, "The Long Rain", []), (2, "Strangers on a Train", []),
+                                      (3, "Training Grounds", []), (4, "Rainy Village", []),
+                                      (5, "Forest: Night", ["Sci-Fi"]))]
+        with mock.patch.object(tta, "catalog", return_value=entries):
+            self.assertEqual([r["title"] for r in tta.search(self.tmp, "rain", 1)], ["The Long Rain", "Rainy Village"])
+            self.assertEqual([r["title"] for r in tta.search(self.tmp, "sci-fi", 1)], ["Forest: Night"])
+            self.assertEqual([r["title"] for r in tta.search(self.tmp, "Forest:", 1)], ["Forest: Night"])
+
     def test_search_all_words_needed_and_empty(self):
         self.assertEqual(self._search("inner dragon"), [])
         self.assertEqual(len(self._search("")), 5)

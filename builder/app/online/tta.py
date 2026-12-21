@@ -208,13 +208,14 @@ def mp3_for(cache_dir, ident):
 
 
 def search(cache_dir, q, page):
-    """Results for q (every word must be in the title or tags), 20 per page, page from 1."""
+    """Results for q (every word must start a word of the title or tags), 20 per page, page from 1."""
     import time
-    words = (q or "").lower().split()
+    # each search word must start a word of the title or tags ("rain" finds Rainy Village, not Train)
+    words = re.findall(r"[a-z0-9]+", (q or "").lower())
     out = []
     for e in catalog(cache_dir, time.time()):
-        hay = (e["title"] + " " + " ".join(e["tags"])).lower()
-        if all(w in hay for w in words):
+        hay = re.findall(r"[a-z0-9]+", (e["title"] + " " + " ".join(e["tags"])).lower())
+        if all(any(h.startswith(w) for h in hay) for w in words):
             out.append(e)
     try:
         page = max(1, int(page or 1))
