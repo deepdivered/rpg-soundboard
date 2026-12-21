@@ -171,3 +171,4 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
 #importBox { margin:10px 0; padding:10px 12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
 #importBox .row { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
 .fo-loading { opacity:.45; pointer-events:none; transition:opacity .15s; }
+input.bad { border-color:var(--bad); outline:1px solid var(--bad); }

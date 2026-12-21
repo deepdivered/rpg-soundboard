@@ -129,6 +129,16 @@ def export_cp(build):
     return cp
 
 
+BITRATES = [(128, "Best (128 kbps)"), (96, "Good (96 kbps, about 3/4 the size)"),
+            (64, "Smaller files (64 kbps, half the size, still clear)")]
+
+
+def export_bitrate(build):
+    """kbps of the board's MP3 copies: the build's choice, else BITRATE."""
+    v = (build.get("export") or {}).get("bitrate")
+    return v if v in [k for k, _ in BITRATES] else BITRATE
+
+
 def export_stereo(build):
     return next(c[2] for c in CP_VERSIONS if c[0] == export_cp(build))
 
@@ -170,5 +180,6 @@ def spec(color_names):
         "cp_versions": [dict(key=k, label=l, stereo=st) for k, l, st, _ in CP_VERSIONS],
         "board_bytes": BOARD_BYTES,
         "bitrate": BITRATE,
+        "bitrates": [dict(key=k, label=l) for k, l in BITRATES],
         "sample_rate": SAMPLE_RATE,
     }

@@ -51,7 +51,8 @@ def build_plan(build, color_names):
     files = []
     notes = []
     used_names = set()
-    by_src = {}  # (folder, src) -> exported path inside samples, to reuse one copy
+    by_src = {}  # src -> exported path inside samples: one copy per sound for the whole build
+    # (soundboard.json names files by path, so bank 2 can use a file in bank1/)
 
     def unique(folder, base, ext):
         name = base + ext
@@ -63,7 +64,7 @@ def build_plan(build, color_names):
         return name
 
     def add_mp3(folder, base, src, reuse=True):
-        key = (folder, src)
+        key = src
         if reuse and key in by_src:
             return by_src[key], False
         name = unique(folder, base, ".mp3")

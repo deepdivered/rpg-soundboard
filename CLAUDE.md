@@ -58,6 +58,8 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - Modes (Dec 20 2026, Ed): each music/effect button has one `mode` (toggle, loop, hold, instant, playlist) plus a per-button `hold_loop` add-on (toggle/instant/playlist; playlist = whole list repeats while held, else plays through once). Separate `fade_in` / `fade_out` per button. Ed wants these per button only: the Hold to loop / Hold to play board-wide switches were removed from the app (code.py keeps HOLD_TO_LOOP / HOLD_TO_PLAY only as defaults for hand-made setups).
 - Per button (Dec 20 2026, Ed): `play` once/loop/playlist (music and effects), `order` random/sequence (buttons with 2+ sounds; missing = SHUFFLE), `restart` (press while playing starts over; missing = effects yes, music no; a looping effect always stops on a tap). File-name words: once/loop/playlist, random/inorder, restart/norestart.
 
+- SoundPads (Dec 21 2026, Ed): `builder/app/online/soundpad.py` + `/api/soundpads` make a build from a Tabletop Audio SoundPad (page = labels/groups/loop/gain, script = files and "audioSprite" takes). Ed's layout: buttons 28-32 = Stop, Vol -, Vol +, Hold to dip, Bank; spare buttons get scenes. Per-build `export.bitrate` (128/96/64); the exporter writes one MP3 per sound for the whole build (bank 2 may use bank1/ files). Scene random sounds: one "every … s" box (blank = 20-60).
+
 ## Not tested yet
 All code.py logic was tested only with stand-in (fake) board modules in Python, never on the real NeoTrellis M4. Watch for: stutter with 3 MP3 voices (set EFFECT_VOICES = 1), memory, `MixerVoice.loop` setter on Ed's CircuitPython version (code falls back to restarting the sound as a loop), and the .bat on real Windows.
 

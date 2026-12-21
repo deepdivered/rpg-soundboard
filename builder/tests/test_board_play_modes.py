@@ -750,3 +750,24 @@ class SoundVolumeTest(BoardCase):
                          {"button": 31, "type": "voldown"}])
         r = self.run_board("0.1:1,0.5:31", seconds=1.5)
         self.assertEqual(r["banks"][0]["1"]["level"], 0.7)
+
+
+class SceneRandomWaitTest(BoardCase):
+    """A scene's random sound waits min-max seconds between plays (blank: 20-60)."""
+
+    def scene(self, **wait):
+        self.sample("bed.mp3")
+        self.sample("drip.mp3")
+        drip = dict({"file": "drip.mp3", "mode": "random", "volume": 80}, **wait)
+        self.setup_json([{"button": 1, "type": "scene", "label": "Cave",
+                          "sounds": [{"file": "bed.mp3", "mode": "loop", "volume": 50}, drip]}])
+
+    def test_every_second(self):
+        self.scene(min=1, max=1)
+        r = self.run_board("0.1:1", seconds=8)
+        self.assertGreaterEqual(len(self.starts(r, "drip.mp3")), 4)
+
+    def test_blank_is_20_to_60(self):
+        self.scene()
+        r = self.run_board("0.1:1", seconds=15)
+        self.assertEqual(len(self.starts(r, "drip.mp3")), 0)

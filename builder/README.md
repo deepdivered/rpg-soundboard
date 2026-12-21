@@ -55,6 +55,23 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
    `code.py`, `color_names.py`, `lib/`. Warns past the board's 8 MB. The **CircuitPython on your board**
    choice in Options (10-11, 8-9 or 7) sets mono or stereo and which `lib/` goes in the zip.
 
+## Builds from a Tabletop Audio SoundPad
+
+**Builds → 🎲 From a SoundPad** lists Tabletop Audio's 34 SoundPads (Tavern, Dungeon, Dark Forest, Combat…).
+Pick one and **Make the build**: the app saves the pad's sounds into the sound library
+(`<setting>/Scene packs/Tabletop Audio - <pad>/`, with credits.txt; CC BY-NC-ND, personal use) and lays them out:
+
+- Backgrounds first (loop), then music, then characters and events (one press = one play). A pad sound with
+  4 takes (the site's "X4") becomes one button that plays a different take each press.
+- Buttons 28-32 on every bank: **Stop all, Vol -, Vol +, Hold to dip, Bank**. Pads with more than 28 sounds
+  get a second bank; a pad with 28 or fewer uses button 32 for a sound and has no Bank button.
+- Spare buttons on the last bank get up to 4 **scenes**: a background + a music loop + an event that comes
+  back now and then.
+- Sound quality is set so the build fits the board with room to spare (Options → Export → **Sound quality**:
+  128, 96 or 64 kbps; at the board's 22 kHz, 64 still sounds clear).
+
+Making the same pad again reuses the sounds already saved.
+
 ## Import what's on your board
 
 **Builds → 📥 Import from board** makes a new build from a board's files: its sounds, colors and which
@@ -101,6 +118,8 @@ roar.mp3`) and every setting is in the json, so an exported zip needs its `sound
     {"button": 17, "type": "scene", "label": "Storm", "color": "#123456", "sounds": [
       {"file": "rain.mp3", "volume": 40, "mode": "loop"},
       {"file": "thunder.mp3", "volume": 90, "mode": "random", "min": 20, "max": 60}]},
+      (a random sound waits min-max seconds between plays; in the app type it in the "every … s" box:
+       blank = 20-60, "5" = every 5 s, "1-3" = every 1 to 3 s)
     {"button": 32, "type": "stop"}
   ]}
  ]

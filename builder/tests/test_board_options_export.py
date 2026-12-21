@@ -183,3 +183,16 @@ class ExporterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneCopyPerSoundTest(unittest.TestCase):
+    def test_sound_in_two_banks_is_exported_once(self):
+        snd = {"src": "lib:aaa", "name": "Action.mp3", "duration": 60}
+        b = boardspec.default_build("x")
+        b["banks"] = [{"buttons": {"1": {"type": "music", "sounds": [snd]}}},
+                      {"buttons": {"1": {"type": "scene", "label": "S",
+                                         "scene": [dict(snd, mode="loop", volume=50)]}}}]
+        setup, files, _ = exporter.build_plan(b, {})
+        mp3s = [f["zip"] for f in files if "src" in f]
+        self.assertEqual(mp3s, ["samples/bank1/Action.mp3"])
+        self.assertEqual(setup["banks"][1]["buttons"][0]["sounds"][0]["file"], "bank1/Action.mp3")

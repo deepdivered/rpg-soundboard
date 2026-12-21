@@ -226,6 +226,39 @@ async function importBoard(files, isZip) {
 $("#importDirIn").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importBoard(f, false); };
 $("#importZipIn").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importBoard(f, true); };
 
+// ---- a Tabletop Audio SoundPad becomes a new build (the server saves its sounds first)
+$("#padBuild").onclick = async () => {
+  const box = $("#padBox"), pick = $("#padPick");
+  box.classList.toggle("hidden"); $("#padMsg").textContent = "";
+  if (box.classList.contains("hidden") || pick.dataset.loaded) return;
+  try {
+    const pads = await api("/api/soundpads");
+    pick.replaceChildren(...pads.map((p) => h("option", { value: p.slug }, p.name + " (" + p.setting + ")")));
+    pick.dataset.loaded = "1";
+  } catch (e) { pick.replaceChildren(h("option", { value: "" }, "Couldn't load the list")); $("#padMsg").className = "small bad"; $("#padMsg").textContent = e.message; }
+};
+$("#padCancel").onclick = () => $("#padBox").classList.add("hidden");
+$("#padGo").onclick = async () => {
+  const slug = $("#padPick").value, msg = $("#padMsg"), go = $("#padGo");
+  if (!slug) return;
+  go.disabled = true; msg.className = "small"; msg.textContent = "Starting…";
+  try {
+    const { job } = await api("/api/soundpads/" + encodeURIComponent(slug) + "/build", { method: "POST" });
+    let st;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1000));
+      st = await api("/api/online/job/" + job);
+      msg.textContent = st.message + (st.percent ? " (" + st.percent + "%)" : "");
+      if (st.state === "done" || st.state === "error") break;
+    }
+    if (st.state === "error") throw new Error(st.message);
+    msg.textContent = "Made \u201c" + st.name + "\u201d. Sounds are in Sound library / " + st.folder + "." + (st.notes && st.notes.length ? " " + st.notes.join(" ") : "");
+    await renderBuilds();
+    await openBuild(st.build, "board");
+  } catch (e) { msg.className = "small bad"; msg.textContent = e.message; }
+  go.disabled = false;
+};
+
 $("#newBuild").onclick = async () => {
   const name = prompt("Name for the new build", "Game night");
   if (name == null) return;
@@ -234,20 +267,21 @@ $("#newBuild").onclick = async () => {
 };
 
 // ------------------------------------------------------------------ 2. board
+const kbps = () => (build && build.export && build.export.bitrate) || SPEC.bitrate;
 function estBytes() {
-  // estimate: 128 kbps of every distinct sound per bank folder, plus ~60 kB of program files
+  // estimate: the build's kbps of every distinct sound per bank folder, plus ~60 kB of program files
   let total = 60000;
+  const seen = new Set(); // one copy per sound for the whole build, as the export makes
   build.banks.forEach((bk) => {
-    const seen = new Set();
     for (const b of Object.values(bk.buttons)) {
       if (!b) continue;
       for (const s of [...(b.sounds || []), ...(b.scene || [])]) {
         if (!s.src || seen.has(s.src)) continue;
-        seen.add(s.src); total += (s.duration || 0) * SPEC.bitrate * 1000 / 8;
+        seen.add(s.src); total += (s.duration || 0) * kbps() * 1000 / 8;
       }
     }
   });
-  if (build.welcome && build.welcome.duration) total += build.welcome.duration * SPEC.bitrate * 125;
+  if (build.welcome && build.welcome.duration) total += build.welcome.duration * kbps() * 125;
   return total;
 }
 function meterHTML(bytes, label) {
@@ -442,14 +476,23 @@ function renderEditor() {
       vol.onchange = () => { s.volume = Math.max(0, Math.min(100, parseInt(vol.value, 10) || 0)); markDirty(); };
       const mode = h("select", {}, ...["loop", "once", "random"].map((m) => h("option", { value: m }, m)));
       mode.value = s.mode || "loop";
-      mode.onchange = () => set(() => { s.mode = mode.value; if (s.mode === "random") { s.min = s.min || 20; s.max = s.max || 60; } });
+      mode.onchange = () => set(() => { s.mode = mode.value; });
       const row = h("div", { class: "snd" }, h("span", { class: "nm", title: s.name }, s.name), h("span", { class: "small" }, "vol"), vol, mode);
       if (s.mode === "random") {
-        const lo = h("input", { type: "number", min: 1, value: s.min, style: "width:52px" });
-        const hi = h("input", { type: "number", min: 1, value: s.max, style: "width:52px" });
-        lo.onchange = () => { s.min = parseInt(lo.value, 10) || 20; markDirty(); };
-        hi.onchange = () => { s.max = Math.max(s.min, parseInt(hi.value, 10) || 60); markDirty(); };
-        row.append(h("span", { class: "small" }, "every"), lo, h("span", { class: "small" }, "to"), hi, h("span", { class: "small" }, "s"));
+        // wait between plays: blank = 20-60 s, "5" = every 5 s, "1-3" = every 1 to 3 s
+        const has = s.min != null || s.max != null;
+        const wait = h("input", { type: "text", inputmode: "numeric", placeholder: "20-60", style: "width:64px",
+          title: "Seconds between plays. Blank: 20-60. 5: every 5 s. 1-3: every 1 to 3 s.",
+          value: !has ? "" : s.min === s.max ? String(s.min) : (s.min ?? 20) + "-" + (s.max ?? 60) });
+        wait.onchange = () => {
+          const t = wait.value.trim(), m = t.match(/^(\d+)\s*(?:-\s*(\d+))?$/);
+          wait.classList.remove("bad");
+          if (!t) { delete s.min; delete s.max; }
+          else if (!m || parseInt(m[1], 10) < 1) { wait.classList.add("bad"); return; }
+          else { const a = parseInt(m[1], 10), z = m[2] ? parseInt(m[2], 10) : a; s.min = Math.min(a, z); s.max = Math.max(a, z); }
+          markDirty();
+        };
+        row.append(h("span", { class: "small" }, "every"), wait, h("span", { class: "small" }, "s"));
       }
       row.append(h("button", { onclick: () => previewSound(s.src) }, "▶"), h("button", { onclick: () => set(() => b.scene.splice(i, 1)) }, "✕"));
       box.append(row);
@@ -1235,6 +1278,10 @@ function renderOptions() {
   cpSel.onchange = () => { build.export.cp = cpSel.value; build.export.stereo = cpChoice().stereo; cpText(); markDirty(); };
   const code = h("input", { type: "checkbox", checked: build.export.include_code !== false });
   code.onchange = () => { build.export.include_code = code.checked; markDirty(); };
+  const brSel = h("select", {}, ...SPEC.bitrates.map((r) => h("option", { value: r.key, selected: r.key === kbps() }, r.label)));
+  brSel.onchange = () => { build.export.bitrate = parseInt(brSel.value, 10); markDirty(); $("#boardMeter").innerHTML = $("#exportMeter").innerHTML = meterHTML(estBytes(), "Estimated size"); };
+  ex.append(h("div", { class: "field" }, h("label", {}, "Sound quality"), brSel,
+    h("div", { class: "hint" }, "Lower uses less of the board's 8 MB. At the board's 22 kHz, 64 kbps still sounds clear.")));
   ex.append(h("div", { class: "field" }, h("label", {}, "CircuitPython on your board"), cpSel, cpHint),
     h("label", { class: "opt" }, code, h("div", {}, h("div", { class: "t" }, "Include the board program"), h("div", { class: "h" }, "Puts code.py, color_names.py and lib/ in the zip. Needed once so the board can read soundboard.json."))));
   const nm = h("input", { value: build.name, maxlength: 80 });
@@ -1592,13 +1639,13 @@ const Sim = (() => {
       else if (what === "scene" && !busy().length) {
         pending = null; sceneOn = slot; let v = 0;
         for (const s of B(slot).scene || []) {
-          if (s.mode === "random") { if (opt("scene_random")) extras.push([now + rnd(s.min, s.max), s]); }
+          if (s.mode === "random") { if (opt("scene_random")) extras.push([now + rnd(s.min ?? 20, s.max ?? s.min ?? 60), s]); }
           else if (v < VOICES) { start(v, slot, { loop: s.mode === "loop", src: s.src, level: (s.volume ?? 100) / 100, fadeIn: true, fade: opt("fades") }); v++; }
         }
       }
     }
     if (sceneOn) for (const e of extras) if (now >= e[0]) {
-      e[0] = now + rnd(e[1].min, e[1].max);
+      e[0] = now + rnd(e[1].min ?? 20, e[1].max ?? e[1].min ?? 60);
       const free = freeVoice(layer() ? all : EFFECTS);
       if (free != null) start(free, sceneOn, { loop: false, src: e[1].src, level: (e[1].volume ?? 100) / 100, fade: opt("fades") });
     }

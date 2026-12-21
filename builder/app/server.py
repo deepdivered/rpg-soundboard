@@ -28,7 +28,7 @@ import concurrent.futures
 import boardspec
 import exporter
 import importer
-from online import archive, common as online_common, freesound, save, settings, tta, ytdlp
+from online import archive, common as online_common, freesound, save, settings, soundpad, tta, ytdlp
 
 DATA = os.environ.get("DATA_DIR", "/data")
 BOARD = os.environ.get("BOARD_DIR", "/board")
@@ -149,12 +149,14 @@ def probe_duration(path):
         return None
 
 
-def converted(src, stereo=False):
+def converted(src, stereo=False, bitrate=boardspec.BITRATE):
     """Board-ready MP3 for a source (cached). Returns its path."""
     path = source_file(src)
     st = os.stat(path)
-    key = hashlib.sha1(("%s|%s|%d|%d|%d" % (src, path, st.st_size, int(st.st_mtime),
-                                             2 if stereo else 1)).encode()).hexdigest()
+    key = "%s|%s|%d|%d|%d" % (src, path, st.st_size, int(st.st_mtime), 2 if stereo else 1)
+    if bitrate != boardspec.BITRATE:
+        key += "|%dk" % bitrate
+    key = hashlib.sha1(key.encode()).hexdigest()
     out = os.path.join(DATA, "cache", key + ".mp3")
     with LOCK:
         lock = CONVERT_LOCKS.setdefault(key, threading.Lock())
@@ -163,7 +165,7 @@ def converted(src, stereo=False):
             tmp = out + ".part.mp3"
             cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn",
                    "-map_metadata", "-1", "-ac", "2" if stereo else "1",
-                   "-ar", str(boardspec.SAMPLE_RATE), "-b:a", "%dk" % boardspec.BITRATE,
+                   "-ar", str(boardspec.SAMPLE_RATE), "-b:a", "%dk" % bitrate,
                    "-id3v2_version", "0", "-write_id3v1", "0", tmp]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
             if res.returncode != 0 or not os.path.exists(tmp):
@@ -222,16 +224,17 @@ def list_builds():
             continue
         count = sum(len([x for x in bank.get("buttons", {}).values() if x and x.get("type")])
                     for bank in b.get("banks", []))
-        secs = 0.0
+        lengths = {}  # one copy per sound, as the export makes
         for bank in b.get("banks", []):
             for x in bank.get("buttons", {}).values():
                 for s in (x or {}).get("sounds", []) + (x or {}).get("scene", []):
-                    secs += s.get("duration") or 0
+                    lengths[s.get("src")] = s.get("duration") or 0
+        secs = sum(lengths.values())
         zp = os.path.join(DATA, "exports", b["id"] + ".zip")
         out.append({"id": b["id"], "name": b.get("name"), "updated": b.get("updated"),
                     "created": b.get("created"), "buttons": count,
                     "banks": len(b.get("banks", [])),
-                    "est_bytes": int(secs * boardspec.BITRATE * 1000 / 8),
+                    "est_bytes": int(secs * boardspec.export_bitrate(b) * 1000 / 8),
                     "exported": b.get("exported"),
                     "zip_ready": os.path.exists(zp)})
     out.sort(key=lambda x: x.get("updated") or "", reverse=True)
@@ -302,8 +305,9 @@ def export_build(build_id):
     names = color_names()
     setup, files, notes = exporter.build_plan(b, names)
     stereo = boardspec.export_stereo(b)
+    kbps = boardspec.export_bitrate(b)
     zp = os.path.join(DATA, "exports", build_id + ".zip")
-    report = exporter.write_zip(b, setup, files, notes, lambda s: converted(s, stereo), zp,
+    report = exporter.write_zip(b, setup, files, notes, lambda s: converted(s, stereo, kbps), zp,
                                 BOARD, names)
     b["exported"] = now()
     write_json(build_path(build_id), b)
@@ -764,6 +768,46 @@ def online_save():
     job = save.start(JOBS, result, folder, data_dir=DATA, library_root=LIBRARY,
                      label=LIBRARY_LABEL)
     return jsonify({"job": job})
+
+
+@app.get("/api/soundpads")
+@plain_errors
+def soundpads():
+    """Every Tabletop Audio SoundPad, for "New build from a SoundPad"."""
+    try:
+        return jsonify(soundpad.list_pads())
+    except online_common.SourceError as exc:
+        return err(str(exc), 502)
+
+
+@app.post("/api/soundpads/<slug>/build")
+@plain_errors
+def soundpad_build(slug):
+    """Save a SoundPad's sounds into the sound library and make a build of it (a job)."""
+    if not soundpad.valid_slug(slug):
+        return err("that isn't a SoundPad", 400)
+
+    def make_build(name, banks, notes):
+        b = boardspec.default_build(name)
+        b["banks"] = banks
+        b["id"] = new_id()
+        b["created"] = b["updated"] = now()
+        b["imported_from"] = "Tabletop Audio SoundPad " + slug
+        # the best sound quality that still fits the board (pads have lots of long loops)
+        secs = sum(s.get("duration") or 0 for s in {s["src"]: s for bank in banks
+                   for x in bank["buttons"].values() for s in x.get("sounds", [])}.values())
+        for kbps, _ in boardspec.BITRATES:
+            b["export"]["bitrate"] = kbps
+            if secs * kbps * 125 + 1500000 <= boardspec.BOARD_BYTES:  # room to spare
+                break
+        write_json(build_path(b["id"]), b)
+        return b
+
+    jid = JOBS.new()
+    JOBS.update(jid, message="Starting…")
+    threading.Thread(target=soundpad.run, name="soundpad-" + jid, daemon=True,
+                     args=(JOBS, jid, slug, LIBRARY, LIBRARY_LABEL, make_build)).start()
+    return jsonify({"job": jid})
 
 
 @app.get("/api/online/job/<job_id>")

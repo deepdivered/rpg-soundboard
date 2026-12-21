@@ -34,6 +34,18 @@
       <h2>Saved builds</h2>
       <button id="newBuild" class="primary">+ New build</button>
       <button id="importBoard">📥 Import from board</button>
+      <button id="padBuild">🎲 From a SoundPad</button>
+    </div>
+    <div id="padBox" class="panel hidden">
+      <p><b>New build from a Tabletop Audio SoundPad</b>: saves the pad's sounds into your sound library
+        (Scene packs) and lays them out: backgrounds and music first, then characters and events. Buttons
+        28-32 are Stop all, Vol -, Vol +, Hold to dip and Bank. Spare buttons get scenes.</p>
+      <div class="row">
+        <select id="padPick"><option value="">Loading SoundPads…</option></select>
+        <button id="padGo" class="primary">Make the build</button>
+        <button id="padCancel">Cancel</button>
+      </div>
+      <div id="padMsg" class="small"></div>
     </div>
     <div id="importBox" class="panel hidden">
       <p><b>Import from board</b>: makes a new build from what's on your soundboard now (its sounds,
