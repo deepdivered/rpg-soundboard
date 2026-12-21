@@ -86,7 +86,8 @@ async function saveNow() {
 
 // ------------------------------------------------------------------ tabs
 function showTab(name) {
-  if (!build && name !== "builds") name = "builds";
+  if (!build && name !== "builds" && name !== "find") name = "builds"; // Find sounds needs no build
+  FoPlayer.stop();
   currentTab = name;
   // Play (sim) and Edit (board) are the two sides of the one Studio tab
   const tabName = name === "sim" ? "board" : name;
@@ -95,12 +96,12 @@ function showTab(name) {
   $$(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name));
   if (name !== "sim") Sim.stopAll(true);
   ({ builds: renderBuilds, board: renderBoard, options: renderOptions, sim: () => Sim.open(),
-     labels: renderLabels, export: renderExport })[name]();
+     labels: renderLabels, export: renderExport, find: renderFind })[name]();
   location.hash = build ? name + "/" + build.id : name;
 }
 $$(".modeswitch button").forEach((b) => (b.onclick = () => { showTab(b.dataset.mode); window.scrollTo(0, 0); }));
 function setTabsEnabled() {
-  $$("#tabs button").forEach((b) => (b.disabled = !build && b.dataset.tab !== "builds"));
+  $$("#tabs button").forEach((b) => (b.disabled = !build && b.dataset.tab !== "builds" && b.dataset.tab !== "find"));
   $("#buildName").textContent = build ? build.name : "No build open";
 }
 
@@ -370,13 +371,15 @@ function previewSound(src) {
 
 // ------------------------------------------------------------------ sound picker
 let pickCallback = null;
+let pickSession = 0; // counts picker openings, so a slow online save never lands on a different button
 function pickSound(cb) {
   pickCallback = cb;
+  pickSession++;
   $("#picker").classList.remove("hidden");
   $("#uploadMsg").innerHTML = "";
   showPTab("upload");
 }
-function closePicker() { $("#picker").classList.add("hidden"); pickCallback = null; }
+function closePicker() { FoPlayer.stop(); $("#picker").classList.add("hidden"); pickCallback = null; }
 function picked(items) { const cb = pickCallback; closePicker(); if (cb && items.length) cb(items); }
 $("#pickClose").onclick = closePicker;
 $$(".pickertabs button").forEach((b) => (b.onclick = () => showPTab(b.dataset.ptab)));
@@ -385,6 +388,10 @@ function showPTab(name) {
   $$(".ptab").forEach((t) => t.classList.toggle("hidden", t.id !== "ptab-" + name));
   if (name === "library") renderLibrary();
   if (name === "folder") renderFolder(null, "");
+  if (name === "online") {
+    if (!pickerFind) pickerFind = FindOnline($("#ptab-online"), { useHere: true });
+    pickerFind.open();
+  } else FoPlayer.stop();
 }
 async function uploadFiles(files) {
   if (!files.length) return;
@@ -445,6 +452,401 @@ async function renderFolder(root, path) {
       } }, "Use")));
   }
   if (!d.dirs.length && !d.files.length) list.append(h("p", { class: "hint" }, "No audio files here."));
+}
+
+// ------------------------------------------------------------------ find sounds online
+// One component, FindOnline(container, {useHere}), used by the picker's "Find online" tab
+// (useHere: true, can put the saved sound on the button) and by the "Find sounds" screen.
+const FO_SOURCES = [["tta", "Tabletop Audio"], ["freesound", "Freesound"], ["archive", "Internet Archive"],
+  ["youtube", "YouTube"], ["soundcloud", "SoundCloud"]];
+const FO_NAME = Object.fromEntries(FO_SOURCES);
+const FO_KEY = Object.fromEntries(FO_SOURCES.map(([k, n]) => [n, k])); // "YouTube" -> "youtube"
+const FO_PAGE = 20;
+const FO_POLL_MS = 700;
+const FO_YT_ID = /^[A-Za-z0-9_-]{11}$/;
+const FO_INSTANCES = [];
+let foSettings = null; // {freesound_key_set, ytdlp_version}
+const foInfo = new Map(); // "youtube|id" -> info promise
+// like secs(), but long YouTube mixes read 1:02:11 instead of 62:11
+const foTime = (d) => (d != null && d >= 3600 ? Math.floor(d / 3600) + ":" + String(Math.floor(d % 3600 / 60)).padStart(2, "0") + ":" + String(Math.floor(d % 60)).padStart(2, "0") : secs(d));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function foStore(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; }
+}
+function foKeep(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* private mode */ } }
+async function foLoadSettings(force) {
+  if (!foSettings || force) foSettings = await api("/api/online/settings");
+  return foSettings;
+}
+function foSampleUrl(r) {
+  return "/api/online/sample-audio?source=" + encodeURIComponent(FO_KEY[r.source] || "") + "&id=" + encodeURIComponent(r.id);
+}
+
+// One sample player for the whole page: pressing another ▶, closing the picker or changing tab stops the last one.
+const FoPlayer = (() => {
+  const audio = new Audio();
+  audio.preload = "none";
+  let cur = null; // {key, btn, box, url}
+  function say(text, cls) {
+    if (!cur) return;
+    cur.box.innerHTML = "";
+    if (text) cur.box.append(h("span", { class: cls || "small" }, text));
+  }
+  function stop() {
+    if (audio.getAttribute("src")) { audio.pause(); audio.removeAttribute("src"); audio.load(); } // load() ends a server sample
+    if (!cur) return;
+    cur.btn.textContent = "▶";
+    cur.btn.classList.remove("on");
+    cur.box.remove();
+    cur = null;
+  }
+  async function explain(c) {
+    // the audio element can't read the server's {"error": ...}; ask once so Ed sees the real reason
+    let text = "This sample could not be played. You can still try Save.";
+    if (c.url.startsWith("/api/")) {
+      const ctl = new AbortController();
+      try {
+        const res = await fetch(c.url, { signal: ctl.signal });
+        if (!res.ok) { try { const j = await res.json(); if (j.error) text = j.error; } catch (e) { /* not json */ } }
+      } catch (e) { /* network */ }
+      ctl.abort();
+    }
+    if (cur === c) say(text, "bad");
+  }
+  function playUrl(c, url) {
+    c.url = url;
+    audio.src = url;
+    audio.play().catch((e) => {
+      if (cur !== c) return;
+      if (e && e.name === "NotAllowedError") {
+        // phones only start sound from a tap; this happens when the sound had to wait for a check first
+        cur.box.innerHTML = "";
+        cur.box.append(h("button", { class: "primary", onclick: () => { audio.play().then(() => say("")).catch(() => explain(c)); } }, "▶ Tap to play"));
+      } else if (e && e.name !== "AbortError") explain(c);
+    });
+  }
+  audio.addEventListener("playing", () => { if (cur) say(""); });
+  audio.addEventListener("ended", stop);
+  audio.addEventListener("error", () => { if (cur && audio.getAttribute("src")) explain(cur); });
+
+  // r: a result; btn: its ▶ button; after: the element the player box goes under
+  function toggle(r, btn, after) {
+    const key = r.source + "|" + r.id;
+    if (cur && cur.key === key) { stop(); return; }
+    stop();
+    const c = { key, btn, box: h("div", { class: "fo-play" }), url: "" };
+    cur = c;
+    btn.textContent = "⏹";
+    btn.classList.add("on");
+    after.after(c.box);
+    if (r.sample_kind === "audio" && r.sample_url) {
+      say("Loading the sample…");
+      playUrl(c, r.sample_url);
+    } else if (r.sample_kind === "youtube" && FO_YT_ID.test(r.id)) {
+      c.box.append(h("iframe", { class: "fo-yt", src: "https://www.youtube-nocookie.com/embed/" + r.id + "?autoplay=1",
+        allow: "autoplay; encrypted-media", allowfullscreen: true, title: "YouTube sample" }));
+      const ik = "youtube|" + r.id;
+      if (!foInfo.has(ik)) foInfo.set(ik, api("/api/online/info?source=youtube&id=" + encodeURIComponent(r.id)).catch((e) => { foInfo.delete(ik); throw e; }));
+      foInfo.get(ik).then((info) => {
+        if (cur !== c || !info || info.embeddable !== false) return;
+        say("This video can't play inside other pages, so the server is making the sample (a few seconds)…");
+        playUrl(c, foSampleUrl(r));
+      }).catch(() => { /* keep the embed; it shows its own message */ });
+    } else if (r.sample_kind === "server") {
+      say("Getting the sample from " + r.source + " (a few seconds)…");
+      playUrl(c, foSampleUrl(r));
+    } else {
+      say("No sample for this one.", "bad");
+    }
+  }
+  return { toggle, stop };
+})();
+
+function FindOnline(container, opts = {}) {
+  const useHere = !!opts.useHere;
+  let token = 0; // newest search; older answers are ignored
+  let folders = null; // {settings, types}
+  let groups = {};
+  let last = null; // {q, free}
+
+  // --- search bar
+  const qIn = h("input", { type: "search", class: "fo-q", placeholder: "e.g. tavern, rain, dragon roar", enterkeyhint: "search", autocomplete: "off" });
+  const goBtn = h("button", { class: "primary" }, "🔎 Search");
+  qIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); search(); } });
+  goBtn.onclick = () => search();
+
+  // --- sources and free switch
+  const wantSrc = foStore("foSources", FO_SOURCES.map(([k]) => k));
+  const srcTicks = {};
+  const srcRow = h("div", { class: "fo-srcs" });
+  for (const [k, name] of FO_SOURCES) {
+    const cb = h("input", { type: "checkbox", checked: wantSrc.includes(k) });
+    cb.onchange = () => {
+      const before = foStore("foSources", FO_SOURCES.map(([kk]) => kk));
+      foKeep("foSources", FO_SOURCES.map(([kk]) => kk).filter((kk) => srcTicks[kk].cb.disabled ? before.includes(kk) : srcTicks[kk].cb.checked));
+    };
+    const note = h("span", { class: "small" });
+    const lab = h("label", { class: "fo-src" }, cb, " " + name, note);
+    srcTicks[k] = { cb, lab, note };
+    srcRow.append(lab);
+  }
+  const freeName = "foFree" + FO_INSTANCES.length;
+  const isFree = !!foStore("foFree", false);
+  const allRadio = h("input", { type: "radio", name: freeName, checked: !isFree });
+  const freeRadio = h("input", { type: "radio", name: freeName, checked: isFree });
+  allRadio.onchange = freeRadio.onchange = () => foKeep("foFree", freeRadio.checked);
+  const freeRow = h("div", { class: "fo-free" },
+    h("label", {}, allRadio, " Show all"), h("label", {}, freeRadio, " Only free to reuse"),
+    h("span", { class: "small" }, "YouTube and SoundCloud rarely list a license, so they mostly show under Show all."));
+
+  // --- save to
+  const setSel = h("select", { class: "fo-set" });
+  const typeSel = h("select", { class: "fo-type" });
+  const dlId = "foSub" + FO_INSTANCES.length;
+  const subIn = h("input", { class: "fo-subin", placeholder: "subfolder (optional)", list: dlId, autocomplete: "off" });
+  const subList = h("datalist", { id: dlId });
+  const useTick = h("input", { type: "checkbox", checked: true });
+  const saveMsg = h("div", { class: "small" });
+  const saveBox = h("div", { class: "fo-saveto" },
+    h("span", { class: "fo-lab" }, "Save to"), setSel, h("span", { class: "small" }, "/"), typeSel,
+    h("span", { class: "small" }, "/"), subIn, subList,
+    useHere ? h("label", { class: "fo-use" }, useTick, " also use it here") : null, saveMsg);
+  const keepTarget = () => foKeep("foSaveTo", { setting: setSel.value, type: typeSel.value, subfolder: subIn.value.trim() });
+  setSel.onchange = typeSel.onchange = () => { keepTarget(); loadSubfolders(); };
+  subIn.onchange = keepTarget;
+
+  const msg = h("div", { class: "fo-msg" });
+  const results = h("div", { class: "fo-results" });
+  container.innerHTML = "";
+  container.append(h("div", { class: "fo" },
+    h("div", { class: "fo-bar" }, qIn, goBtn), srcRow, freeRow, saveBox, msg, results));
+
+  function fillOptions(sel, values, want) {
+    sel.innerHTML = "";
+    for (const v of values) sel.append(h("option", { value: v }, v));
+    if (values.includes(want)) sel.value = want;
+  }
+  async function loadFolders() {
+    try { folders = await api("/api/library-folders"); } catch (e) { saveMsg.className = "small bad"; saveMsg.textContent = e.message; return; }
+    const t = foStore("foSaveTo", {});
+    fillOptions(setSel, folders.settings, t.setting);
+    fillOptions(typeSel, folders.types, t.type);
+    if (typeof t.subfolder === "string" && !subIn.value) subIn.value = t.subfolder;
+    const none = !folders.settings.length;
+    saveMsg.className = none ? "small bad" : "small";
+    saveMsg.textContent = none ? "No sound library found on the server, so sounds can't be saved yet." : "";
+    loadSubfolders();
+  }
+  async function loadSubfolders() {
+    subList.innerHTML = "";
+    if (!setSel.value || !typeSel.value) return;
+    try {
+      const d = await api("/api/folder?root=" + encodeURIComponent("Sound library") + "&path=" + encodeURIComponent(setSel.value + "/" + typeSel.value));
+      for (const n of d.dirs || []) subList.append(h("option", { value: n }));
+    } catch (e) { /* folder not made yet, or the library isn't browsable: just no suggestions */ }
+  }
+  function refreshSources() {
+    const keySet = !!(foSettings && foSettings.freesound_key_set);
+    const fs = srcTicks.freesound;
+    fs.cb.disabled = !keySet;
+    if (!keySet) fs.cb.checked = false;
+    else fs.cb.checked = foStore("foSources", FO_SOURCES.map(([k]) => k)).includes("freesound");
+    fs.lab.classList.toggle("off", !keySet);
+    fs.note.textContent = keySet ? "" : useHere ? " (add your free key on the Find sounds screen)" : " (add your free key below)";
+  }
+
+  // --- search
+  function chosenSources() { return FO_SOURCES.map(([k]) => k).filter((k) => srcTicks[k].cb.checked && !srcTicks[k].cb.disabled); }
+  async function search() {
+    const q = qIn.value.trim();
+    msg.className = "fo-msg";
+    if (!q) { msg.textContent = "Type something to search for."; return; }
+    const srcs = chosenSources();
+    if (!srcs.length) { msg.textContent = "Tick at least one place to search."; return; }
+    msg.textContent = "";
+    FoPlayer.stop();
+    last = { q, free: freeRadio.checked };
+    const my = ++token;
+    groups = {};
+    results.innerHTML = "";
+    for (const k of srcs) {
+      const status = h("div", { class: "small" }, "Searching…");
+      const list = h("div", { class: "fo-list" });
+      const more = h("button", { class: "fo-more hidden" }, "More results");
+      const g = { list, status, more, page: 1 };
+      more.onclick = () => fetchPage([k], g.page + 1, my);
+      groups[k] = g;
+      results.append(h("div", { class: "fo-group" }, h("h4", {}, FO_NAME[k]), status, list, more));
+    }
+    await fetchPage(srcs, 1, my);
+  }
+  async function fetchPage(srcs, page, my) {
+    const { q, free } = last;
+    for (const k of srcs) { groups[k].more.classList.add("hidden"); if (page > 1) { groups[k].status.className = "small"; groups[k].status.textContent = "Loading more…"; } }
+    let r;
+    try {
+      r = await api(`/api/online/search?q=${encodeURIComponent(q)}&sources=${srcs.join(",")}&free=${free ? 1 : 0}&page=${page}`);
+    } catch (e) {
+      if (my !== token) return;
+      for (const k of srcs) { groups[k].status.className = "small bad"; groups[k].status.textContent = e.message; if (page > 1) groups[k].more.classList.remove("hidden"); }
+      return;
+    }
+    if (my !== token) return;
+    for (const k of srcs) {
+      const g = groups[k];
+      const errText = (r.errors || {})[k];
+      const list = (r.results || {})[k] || [];
+      g.status.className = "small" + (errText ? " bad" : "");
+      if (errText) { g.status.textContent = errText; if (page > 1) g.more.classList.remove("hidden"); continue; }
+      g.page = page;
+      if (!list.length) {
+        g.status.textContent = page > 1 ? "No more results." : free && (k === "youtube" || k === "soundcloud")
+          ? "Nothing that lists a free license. Try Show all." : "Nothing found.";
+      } else g.status.textContent = "";
+      for (const res of list) g.list.append(...resultRow(res, false));
+      const maybeMore = list.length >= FO_PAGE || (free && (k === "youtube" || k === "soundcloud") && list.length > 0);
+      g.more.classList.toggle("hidden", !maybeMore);
+    }
+  }
+
+  // --- one result: [▶] title / meta [💾 Save], with a status line under it
+  function resultRow(r, sub) {
+    const meta = h("div", { class: "fo-meta" },
+      h("span", {}, r.source || ""), h("span", {}, foTime(r.duration)),
+      h("span", { class: "fo-lic" + (r.free ? " free" : "") },
+        !r.license || r.license === "unknown" ? "unknown license, check before sharing" : r.license),
+      r.creator ? h("span", {}, "by " + r.creator) : null);
+    const title = h("div", { class: "fo-title" }, h("div", { class: "fo-name" }, r.title || "Untitled"), meta);
+    const line = h("div", { class: "fo-line small" });
+    const row = h("div", { class: "fo-row" + (sub ? " fo-sub" : "") });
+    if (r.item) {
+      // an Internet Archive item: open it to see the sounds inside
+      const files = h("div", { class: "fo-files hidden" });
+      const openBtn = h("button", { class: "fo-open" }, "📂 Files");
+      let loaded = false;
+      openBtn.onclick = async () => {
+        const show = files.classList.contains("hidden");
+        files.classList.toggle("hidden", !show);
+        openBtn.textContent = show ? "📂 Close" : "📂 Files";
+        if (!show || loaded) return;
+        line.className = "fo-line small"; line.textContent = "Opening…";
+        try {
+          const list = await api("/api/online/archive-files?id=" + encodeURIComponent(r.id));
+          loaded = true;
+          line.textContent = list.length ? "" : "No sound files in this item.";
+          for (const f of list) files.append(...resultRow(f, true));
+        } catch (e) { line.className = "fo-line small bad"; line.textContent = e.message; }
+      };
+      row.append(h("span", { class: "fo-gap" }), title, openBtn);
+      return [row, line, files];
+    }
+    const playBtn = h("button", { class: "fo-playbtn", title: "Play a sample" }, "▶");
+    playBtn.onclick = () => FoPlayer.toggle(r, playBtn, line);
+    const saveBtn = h("button", { class: "primary fo-savebtn" }, "💾 Save");
+    saveBtn.onclick = () => doSave(r, saveBtn, line);
+    row.append(playBtn, title, saveBtn);
+    return [row, line];
+  }
+
+  // --- save: start a job, then poll it
+  async function doSave(r, btn, line) {
+    const show = (text, cls) => { line.className = "fo-line small " + (cls || ""); line.textContent = text; };
+    if (!setSel.value || !typeSel.value) { show("No library folder to save into yet.", "bad"); return; }
+    keepTarget();
+    const session = pickSession;
+    const wantUse = useHere && useTick.checked;
+    btn.disabled = true;
+    show("Saving…");
+    let job;
+    try {
+      job = (await jpost("/api/online/save", { result: r, setting: setSel.value, type: typeSel.value, subfolder: subIn.value.trim() })).job;
+    } catch (e) { show(e.message, "bad"); btn.disabled = false; return; }
+    let misses = 0;
+    for (;;) {
+      await sleep(FO_POLL_MS);
+      let j;
+      try { j = await api("/api/online/job/" + encodeURIComponent(job)); misses = 0; } catch (e) {
+        if (++misses < 4) continue;
+        show(e.message, "bad"); btn.disabled = false; return;
+      }
+      if (j.state === "waiting" || j.state === "running") {
+        show((j.message || "Saving…") + (j.state === "running" && j.percent ? " " + j.percent + "%" : ""));
+        continue;
+      }
+      if (j.state === "error") { show(j.message || "The save did not work.", "bad"); btn.disabled = false; return; }
+      // done
+      btn.textContent = "💾 Saved";
+      const s = j.saved;
+      const usable = useHere && s && session === pickSession && !$("#picker").classList.contains("hidden");
+      const item = s ? [{ src: s.src, name: s.name, duration: s.duration }] : [];
+      if (j.existing) {
+        line.className = "fo-line small ok";
+        line.innerHTML = "";
+        line.append("Already in your library" + (s && s.path ? ": " + s.path : "") + " ");
+        if (usable) line.append(h("button", { class: "primary", onclick: () => picked(item) }, "Use it"));
+        return;
+      }
+      show(j.message || "Saved.", "ok");
+      if (usable && wantUse) picked(item);
+      return;
+    }
+  }
+
+  async function open() {
+    try { await foLoadSettings(); } catch (e) { /* Freesound stays greyed */ }
+    refreshSources();
+    loadFolders();
+  }
+  const inst = { open, refreshSources };
+  FO_INSTANCES.push(inst);
+  return inst;
+}
+
+let pickerFind = null;
+let screenFind = null;
+function renderFind() {
+  if (!screenFind) screenFind = FindOnline($("#findBox"), { useHere: false });
+  screenFind.open();
+  renderFindSources();
+}
+
+// the Sources box on the Find sounds screen: Freesound key and the YouTube tool
+async function renderFindSources(replacing) {
+  const box = $("#findSources");
+  let s;
+  try { s = await foLoadSettings(true); } catch (e) { box.innerHTML = ""; box.append(h("p", { class: "bad" }, e.message)); return; }
+  FO_INSTANCES.forEach((i) => i.refreshSources());
+  box.innerHTML = "";
+  const fsMsg = h("div", { class: "small" });
+  const putKey = async (key) => {
+    fsMsg.className = "small"; fsMsg.textContent = "Saving…";
+    try { foSettings = await jpost("/api/online/settings", { freesound_key: key }, "PUT"); renderFindSources(); } catch (e) { fsMsg.className = "small bad"; fsMsg.textContent = e.message; }
+  };
+  const fs = h("div", { class: "fo-setting" }, h("div", { class: "fo-lab" }, "Freesound key"));
+  if (s.freesound_key_set && !replacing) {
+    fs.append(h("div", { class: "fo-keyrow" }, h("span", { class: "fo-dots" }, "••••••••"),
+      h("button", { onclick: () => renderFindSources(true) }, "Replace"),
+      h("button", { class: "danger", onclick: () => { if (confirm("Remove the Freesound key? Freesound searches stop until you add one again.")) putKey(null); } }, "Remove")));
+  } else {
+    const keyIn = h("input", { type: "password", class: "fo-keyin", placeholder: "paste your Freesound key", autocomplete: "off" });
+    fs.append(h("div", { class: "fo-keyrow" }, keyIn,
+      h("button", { class: "primary", onclick: () => { const k = keyIn.value.trim(); if (k) putKey(k); else { fsMsg.className = "small bad"; fsMsg.textContent = "Paste the key first."; } } }, "Save key"),
+      replacing ? h("button", { onclick: () => renderFindSources() }, "Cancel") : null),
+      h("p", { class: "hint" }, "Freesound needs a free key: make a free account on freesound.org, then ask for a key at freesound.org/apiv2/apply (any name and description). The key stays on hal9000 and is never shown again."));
+  }
+  fs.append(fsMsg);
+  const ytMsg = h("div", { class: "small" });
+  const ytBtn = h("button", {}, "Update YouTube tool");
+  ytBtn.onclick = async () => {
+    ytBtn.disabled = true; ytMsg.className = "small"; ytMsg.textContent = "Updating… this can take a minute.";
+    try { const r = await jpost("/api/online/update-ytdlp", {}); foSettings = { ...foSettings, ytdlp_version: r.version }; ytVer.textContent = r.version; ytMsg.className = "small ok"; ytMsg.textContent = "Updated."; } catch (e) { ytMsg.className = "small bad"; ytMsg.textContent = e.message; }
+    ytBtn.disabled = false;
+  };
+  const ytVer = h("b", {}, s.ytdlp_version || "the one built into the app");
+  const yt = h("div", { class: "fo-setting" }, h("div", { class: "fo-lab" }, "YouTube tool (yt-dlp)"),
+    h("div", { class: "fo-keyrow" }, h("span", {}, "Version: ", ytVer), ytBtn), ytMsg,
+    h("p", { class: "hint" }, "YouTube and SoundCloud change often. If their searches or saves stop working, press Update."));
+  box.append(fs, yt);
 }
 
 // ------------------------------------------------------------------ 3. options
@@ -1078,5 +1480,5 @@ window.addEventListener("beforeunload", (e) => { if (saveTimer) { saveNow(); e.p
   const [tab, id] = location.hash.slice(1).split("/");
   if (id) { try { await openBuild(id, tab || "board"); return; } catch (e) { /* gone */ } }
   setTabsEnabled();
-  showTab("builds");
+  showTab(tab === "find" ? "find" : "builds");
 })();
