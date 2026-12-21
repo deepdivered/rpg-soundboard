@@ -2,7 +2,10 @@ import os
 import stat
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
@@ -102,6 +105,70 @@ class FolderTests(unittest.TestCase):
             for p in (os.path.join(d, "a", "b"), target):
                 self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o2775)
             common.make_dirs(target)  # again: no error
+
+
+class _H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path == "/start":
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:%d/evil" % self.server.server_port)
+            self.end_headers()
+        elif self.path == "/short":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"abc")
+            self.wfile.flush()
+            self.close_connection = True
+        else:
+            body = b"x" * 5000
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+
+class HttpGetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = HTTPServer(("127.0.0.1", 0), _H)
+        cls.base = "http://127.0.0.1:%d" % cls.srv.server_port
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def test_plain_get(self):
+        self.assertEqual(len(common.http_get(self.base + "/ok")), 5000)
+
+    def test_redirect_hook_refuses_lan(self):
+        h = common._CheckedRedirects()
+        with self.assertRaises(common.SourceError):
+            h.redirect_request(None, None, 302, "Found", {}, "http://192.168.1.111/")
+
+    def test_redirect_to_disallowed_host_refused(self):
+        only_start = lambda u: u.endswith("/start")
+        with mock.patch.object(common, "host_allowed", only_start):
+            with self.assertRaises(common.SourceError):
+                common.http_get(self.base + "/start", allowed_only=True)
+
+    def test_allowed_only_refuses_first_url(self):
+        with self.assertRaises(common.SourceError):
+            common.http_get(self.base + "/ok", allowed_only=True)
+
+    def test_max_bytes(self):
+        with self.assertRaises(common.SourceError):
+            common.http_get(self.base + "/ok", max_bytes=1000)
+        self.assertEqual(len(common.http_get(self.base + "/ok", max_bytes=5000)), 5000)
+
+    def test_short_body(self):
+        with self.assertRaises(common.SourceError):
+            common.http_get(self.base + "/short")
 
 
 if __name__ == "__main__":

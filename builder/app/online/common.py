@@ -1,6 +1,8 @@
 """Shared pieces for finding sounds online: result shape, file names, credits, safe downloads."""
+import http.client
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -120,15 +122,50 @@ def make_dirs(path):
         os.chmod(d, 0o2775)
 
 
-def http_get(url, timeout=15, headers=None):
-    """GET a URL and return the bytes. Any failure becomes SourceError."""
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to hosts host_allowed() accepts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not host_allowed(newurl):
+            raise SourceError("the site sent us to a place we do not download from")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def http_get(url, timeout=15, headers=None, *, allowed_only=False, max_bytes=None):
+    """GET a URL and return the bytes. Any failure becomes SourceError.
+
+    allowed_only: the URL and every redirect must pass host_allowed() (use for downloads).
+    max_bytes: raise SourceError if the body is bigger.
+    timeout is also a total time limit for the whole read.
+    """
+    if allowed_only and not host_allowed(url):
+        raise SourceError("that address is not on the list of sites we download from")
     h = {"User-Agent": USER_AGENT}
     h.update(headers or {})
     req = urllib.request.Request(url, headers=h)
+    opener = urllib.request.build_opener(_CheckedRedirects) if allowed_only else urllib.request.build_opener()
+    deadline = time.monotonic() + timeout
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
+        with opener.open(req, timeout=timeout) as resp:
+            chunks = []
+            total = 0
+            while True:
+                if time.monotonic() > deadline:
+                    raise SourceError("the site was too slow")
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if max_bytes is not None and total > max_bytes:
+                    raise SourceError("the file is bigger than the allowed size")
+                chunks.append(chunk)
+            expected = resp.headers.get("Content-Length")
+            if expected and expected.isdigit() and int(expected) != total:
+                raise SourceError("the download was cut short")
+            return b"".join(chunks)
+    except SourceError:
+        raise
     except urllib.error.HTTPError as e:
         raise SourceError("the site answered with an error (%s)" % e.code)
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         raise SourceError("could not reach the site (%s)" % e)
