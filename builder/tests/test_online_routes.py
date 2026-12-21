@@ -246,10 +246,10 @@ class CrashRouteTests(Base):
 
 class SampleAudioTests(Base):
     def test_sample_audio_rejects_other_sources(self):
-        r = self.client.get("/api/online/sample-audio?source=tta&id=12")
-        self.assertEqual(r.status_code, 400)
-        r = self.client.get("/api/online/sample-audio?source=youtube&id=bad")
-        self.assertEqual(r.status_code, 400)
+        for q in ("source=freesound&id=12", "source=archive&id=x", "source=youtube&id=bad", "id=1"):
+            r = self.client.get("/api/online/sample-audio?" + q)
+            self.assertEqual(r.status_code, 400, q)
+            self.assertIn("error", r.get_json())
 
     def fake_stream(self, data):
         s = mock.Mock()
@@ -278,6 +278,100 @@ class SampleAudioTests(Base):
         with mock.patch.object(ytdlp, "sample_stream", side_effect=SourceError("no")):
             r = self.client.get("/api/online/sample-audio?source=youtube&id=" + "a" * 11)
         self.assertEqual(r.status_code, 502)
+
+
+class TtaSampleTests(Base):
+    """Tabletop Audio samples go through the server (the site wants a Referer the browser can't send)."""
+    CATALOG = [{"num": 12, "title": "X", "tags": [], "mp3": "https://sounds.tabletopaudio.com/12_X.mp3"},
+               {"num": 13, "title": "Y", "tags": [], "mp3": "https://sounds.tabletopaudio.com/13_Y.mp3"}]
+
+    def upstream(self, data, length=None):
+        s = mock.Mock()
+        s.length = len(data) if length is None else length
+        s.chunks = lambda: iter([data[i:i + 1000] for i in range(0, len(data), 1000)])
+        return s
+
+    def get(self, q, **kw):
+        return self.client.get("/api/online/sample-audio?source=tta&" + q, **kw)
+
+    def test_streams_the_catalog_url(self):
+        up = self.upstream(b"M" * 5000)
+        with mock.patch.object(tta, "catalog", return_value=self.CATALOG) as cat, \
+                mock.patch.object(common, "open_stream", return_value=up) as op:
+            r = self.get("id=13&url=https://evil.example/x.mp3")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.mimetype, "audio/mpeg")
+            self.assertEqual(r.get_data(), b"M" * 5000)
+            self.assertEqual(r.headers.get("Content-Length"), "5000")
+            r.close()
+        self.assertEqual(op.call_args[0][0], "https://sounds.tabletopaudio.com/13_Y.mp3")
+        self.assertEqual(cat.call_args[0][0], os.path.join(self.data, "cache"))
+        self.assertTrue(up.close.called)
+
+    def test_unknown_id_refused(self):
+        with mock.patch.object(tta, "catalog", return_value=self.CATALOG), \
+                mock.patch.object(common, "open_stream") as op:
+            r = self.get("id=99")
+            self.assertEqual(r.status_code, 404)
+            self.assertIn("error", r.get_json())
+            for bad in ("abc", "12x", "", "1" * 20, "-1"):
+                r = self.get("id=" + bad)
+                self.assertEqual(r.status_code, 400, bad)
+        op.assert_not_called()
+
+    def test_catalog_url_off_the_list_refused(self):
+        cat = [{"num": 5, "title": "Z", "tags": [], "mp3": "https://evil.example/5.mp3"}]
+        with mock.patch.object(tta, "catalog", return_value=cat), \
+                mock.patch.object(common, "open_stream") as op:
+            r = self.get("id=5")
+        self.assertEqual(r.status_code, 404)
+        op.assert_not_called()
+
+    def test_catalog_failure_is_plain_502(self):
+        with mock.patch.object(tta, "catalog", side_effect=SourceError("down")):
+            r = self.get("id=12")
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("Tabletop Audio", r.get_json()["error"])
+
+    def test_upstream_error_is_plain_502(self):
+        with mock.patch.object(tta, "catalog", return_value=self.CATALOG), \
+                mock.patch.object(common, "open_stream",
+                                  side_effect=SourceError("the site answered with an error (403)")):
+            r = self.get("id=12")
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("403", r.get_json()["error"])
+
+    def test_closes_upstream_when_client_leaves(self):
+        up = self.upstream(b"M" * 500000)
+        with mock.patch.object(tta, "catalog", return_value=self.CATALOG), \
+                mock.patch.object(common, "open_stream", return_value=up):
+            r = self.get("id=12", buffered=False)
+            next(iter(r.response))
+            r.close()
+        self.assertTrue(up.close.called)
+
+    def test_cut_short_upstream_just_ends(self):
+        up = self.upstream(b"M" * 3000)
+
+        def broken():
+            yield b"M" * 1000
+            raise SourceError("the site was too slow")
+        up.chunks = broken
+        with mock.patch.object(tta, "catalog", return_value=self.CATALOG), \
+                mock.patch.object(common, "open_stream", return_value=up):
+            r = self.get("id=12")
+            self.assertEqual(r.get_data(), b"M" * 1000)
+            r.close()
+        self.assertTrue(up.close.called)
+
+    def test_limits_passed(self):
+        up = self.upstream(b"M")
+        with mock.patch.object(tta, "catalog", return_value=self.CATALOG), \
+                mock.patch.object(common, "open_stream", return_value=up) as op:
+            self.get("id=12").close()
+        kw = op.call_args[1]
+        self.assertEqual(kw["max_bytes"], server.TTA_SAMPLE_MAX_BYTES)
+        self.assertEqual(kw["timeout"], server.TTA_SAMPLE_SECONDS)
 
 
 class SettingsRouteTests(Base):
@@ -618,6 +712,30 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(d)),
                              [".other", ".part-new", ".partial", ".ytdl-new", "keep.mp3", "x.part-old"])
             self.assertEqual(removed, 2)
+
+
+    def test_sweep_scratch_old_ytsample_only(self):
+        with tempfile.TemporaryDirectory() as cache:
+            for n in (".ytsample-old", ".ytsample-new", ".ytsampleX", "other", ".ytdl-old"):
+                os.makedirs(os.path.join(cache, n))
+            with open(os.path.join(cache, ".ytsample-file"), "w") as f:
+                f.write("x")
+            with open(os.path.join(cache, ".ytsample-old", "frag"), "w") as f:
+                f.write("x")
+            outside = tempfile.mkdtemp(dir=_BASE)
+            with open(os.path.join(outside, "keep"), "w") as f:
+                f.write("x")
+            os.symlink(outside, os.path.join(cache, ".ytsample-link"))
+            old = time.time() - 2 * 3600
+            for n in (".ytsample-old", ".ytsampleX", "other", ".ytdl-old", ".ytsample-file", outside):
+                os.utime(os.path.join(cache, n), (old, old))
+            os.utime(os.path.join(cache, ".ytsample-link"), (old, old), follow_symlinks=False)
+            self.assertEqual(ytdlp.sweep_scratch(cache), 1)
+            self.assertEqual(sorted(os.listdir(cache)),
+                             [".ytdl-old", ".ytsample-file", ".ytsample-link", ".ytsample-new",
+                              ".ytsampleX", "other"])
+            self.assertTrue(os.path.exists(os.path.join(outside, "keep")))
+        self.assertEqual(ytdlp.sweep_scratch("/nonexistent/for/sure"), 0)
 
     def test_sweep_missing_root(self):
         self.assertEqual(save.sweep("/nonexistent/for/sure"), 0)

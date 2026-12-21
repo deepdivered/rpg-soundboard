@@ -178,8 +178,33 @@ def _to_result(e):
     return make_result(
         source=SOURCE, id=str(e["num"]), title=e["title"], creator=SOURCE,
         license=LICENSE, license_url=LICENSE_URL, page_url=SITE,
-        sample_url=e["mp3"], sample_kind="audio", ext="mp3", free=True,
+        # "server": the MP3 host answers 403 without a Referer the browser won't send, so the
+        # sample plays through /api/online/sample-audio (which looks the MP3 up by id).
+        sample_url=e["mp3"], sample_kind="server", ext="mp3", free=True,
     )
+
+
+_ID = re.compile(r"[0-9]{1,6}")
+
+
+def valid_id(ident):
+    """True if ident has the shape of a Tabletop Audio result id (a track number)."""
+    return isinstance(ident, str) and bool(_ID.fullmatch(ident))
+
+
+def mp3_for(cache_dir, ident):
+    """The MP3 address for result id `ident` (the track number), read from the cached catalog.
+
+    None if the id is not a track number we know. Raises SourceError if the catalog can't be read.
+    """
+    if not valid_id(ident):
+        return None
+    import time
+    num = int(ident)
+    for e in catalog(cache_dir, time.time()):
+        if e.get("num") == num:
+            return e.get("mp3")
+    return None
 
 
 def search(cache_dir, q, page):

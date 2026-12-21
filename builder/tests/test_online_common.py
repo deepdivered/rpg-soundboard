@@ -252,5 +252,112 @@ class HttpDownloadTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dest))
 
 
+class _RefH(BaseHTTPRequestHandler):
+    """Echoes the Referer it got; /hop-127 and /hop-local redirect to /echo on the other host name."""
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        port = self.server.server_port
+        if self.path in ("/hop-127", "/hop-local"):
+            host = "127.0.0.1" if self.path == "/hop-127" else "localhost"
+            self.send_response(302)
+            self.send_header("Location", "http://%s:%d/echo" % (host, port))
+            self.end_headers()
+            return
+        if self.path == "/big":
+            body = b"y" * 300000
+        else:
+            body = (self.headers.get("Referer") or "").encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+REF = "https://tabletopaudio.com/"
+
+
+class HostHeaderTests(unittest.TestCase):
+    """Some sites (Tabletop Audio) answer 403 without a Referer: sent per host, on redirects too."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = HTTPServer(("127.0.0.1", 0), _RefH)
+        cls.port = cls.srv.server_port
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def setUp(self):
+        self.real = common.HOST_HEADERS
+        p = mock.patch.object(common, "HOST_HEADERS", {"127.0.0.1": {"Referer": REF}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def url(self, host, path):
+        return "http://%s:%d%s" % (host, self.port, path)
+
+    def test_tabletop_audio_gets_referer(self):
+        self.assertEqual(self.real["sounds.tabletopaudio.com"], {"Referer": REF})
+        with mock.patch.object(common, "HOST_HEADERS", self.real):
+            self.assertEqual(common.host_headers("https://sounds.tabletopaudio.com/1_X.mp3"),
+                             {"Referer": REF})
+            self.assertEqual(common.host_headers("https://cdn.freesound.org/x.mp3"), {})
+
+    def test_http_get_sends_referer(self):
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/echo")), REF.encode())
+
+    def test_other_host_gets_none(self):
+        self.assertEqual(common.http_get(self.url("localhost", "/echo")), b"")
+
+    def test_redirect_onto_host_adds_referer(self):
+        self.assertEqual(common.http_get(self.url("localhost", "/hop-127")), REF.encode())
+
+    def test_redirect_off_host_drops_referer(self):
+        self.assertEqual(common.http_get(self.url("127.0.0.1", "/hop-local")), b"")
+
+    def test_checked_redirect_adds_referer(self):
+        with mock.patch.object(common, "host_allowed", lambda u: True):
+            self.assertEqual(common.http_get(self.url("localhost", "/hop-127"), allowed_only=True),
+                             REF.encode())
+
+    def test_http_download_sends_referer(self):
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, ".part-x")
+            common.http_download(self.url("localhost", "/hop-127"), dest, allowed_only=False)
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(), REF.encode())
+
+    def test_open_stream_sends_referer_and_streams(self):
+        with mock.patch.object(common, "host_allowed", lambda u: True):
+            s = common.open_stream(self.url("localhost", "/hop-127"), timeout=10, max_bytes=1000)
+            try:
+                self.assertEqual(s.length, len(REF))
+                self.assertEqual(b"".join(s.chunks()), REF.encode())
+            finally:
+                s.close()
+            s.close()  # twice is fine
+
+    def test_open_stream_refuses_unlisted_host(self):
+        with self.assertRaises(common.SourceError):
+            common.open_stream(self.url("127.0.0.1", "/echo"), timeout=10, max_bytes=1000)
+
+    def test_open_stream_refuses_too_big_before_reading(self):
+        with mock.patch.object(common, "host_allowed", lambda u: True):
+            with self.assertRaises(common.SourceError):
+                common.open_stream(self.url("127.0.0.1", "/big"), timeout=10, max_bytes=1000)
+
+    def test_open_stream_http_error_is_source_error(self):
+        with mock.patch.object(common, "host_allowed", lambda u: True):
+            with self.assertRaises(common.SourceError) as cm:
+                common.open_stream("http://127.0.0.1:1/nothing", timeout=5, max_bytes=1000)
+        self.assertIn("could not reach", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

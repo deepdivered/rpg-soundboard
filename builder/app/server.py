@@ -518,12 +518,57 @@ def yt_site_and_id():
     return site, ident
 
 
+TTA_SAMPLE_MAX_BYTES = 60 * 1024 * 1024   # a 10-minute track is about 15 MB
+TTA_SAMPLE_SECONDS = 20 * 60               # total time for one sample stream
+
+
+def tta_sample():
+    """Pass a Tabletop Audio MP3 on to the browser as it arrives.
+
+    The address comes from the cached track list by id, never from the browser; the download
+    keeps the allow-list and sends the Referer the site wants (common.HOST_HEADERS).
+    """
+    ident = request.args.get("id", "")
+    if not tta.valid_id(ident):
+        return err("that is not a Tabletop Audio result", 400)
+    try:
+        url = tta.mp3_for(os.path.join(DATA, "cache"), ident)
+    except online_common.SourceError as exc:
+        return err(source_error("tta", exc), 502)
+    if not url or not online_common.host_allowed(url):
+        return err("that Tabletop Audio sound was not found", 404)
+    try:
+        upstream = online_common.open_stream(url, timeout=TTA_SAMPLE_SECONDS,
+                                             max_bytes=TTA_SAMPLE_MAX_BYTES)
+    except online_common.SourceError as exc:
+        return err(source_error("tta", exc), 502)
+
+    def body():
+        try:
+            for chunk in upstream.chunks():
+                yield chunk
+        except online_common.SourceError:
+            return  # too slow / too big / dropped: the sample just ends
+        finally:
+            upstream.close()
+
+    resp = app.response_class(body(), mimetype="audio/mpeg", direct_passthrough=True)
+    if isinstance(upstream.length, int):
+        resp.headers["Content-Length"] = str(upstream.length)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.call_on_close(upstream.close)
+    return resp
+
+
 @app.get("/api/online/sample-audio")
 @plain_errors
 def online_sample_audio():
+    """Samples the browser can't fetch itself: Tabletop Audio (proxied), YouTube/SoundCloud (yt-dlp)."""
+    if request.args.get("source") == "tta":
+        return tta_sample()
     picked = yt_site_and_id()
     if picked is None:
-        return err("samples are made only for YouTube and SoundCloud results", 400)
+        return err("samples are made only for Tabletop Audio, YouTube and SoundCloud results", 400)
     try:
         stream = ytdlp.sample_stream(DATA, *picked)
     except online_common.SourceError as exc:

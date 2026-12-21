@@ -67,7 +67,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(r["source"], "Tabletop Audio")
         self.assertEqual(r["license"], "CC BY-NC-ND 4.0")
         self.assertTrue(r["free"])
-        self.assertEqual(r["sample_kind"], "audio")
+        self.assertEqual(r["sample_kind"], "server")  # the site needs a Referer: server plays it
         self.assertEqual(r["sample_url"], "https://sounds.tabletopaudio.com/1_The_Inner_Core.mp3")
         self.assertEqual(r["ext"], "mp3")
         self.assertTrue(r["page_url"].startswith("https://tabletopaudio.com"))
@@ -90,6 +90,14 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(len(tta.search(self.tmp, "cave", 3)), 5)
             self.assertEqual(tta.search(self.tmp, "cave", 4), [])
 
+
+    def test_mp3_for(self):
+        with mock.patch.object(tta, "catalog", return_value=self.entries):
+            self.assertEqual(tta.mp3_for(self.tmp, "1"),
+                             "https://sounds.tabletopaudio.com/1_The_Inner_Core.mp3")
+            self.assertIsNone(tta.mp3_for(self.tmp, "999999"))
+            for bad in ("", "x", "1 ", " 1", "01x", "1" * 7, None, 5, "１"):
+                self.assertIsNone(tta.mp3_for(self.tmp, bad), repr(bad))
 
 class CatalogTests(unittest.TestCase):
     def setUp(self):

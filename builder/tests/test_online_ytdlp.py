@@ -140,6 +140,26 @@ class SearchTests(unittest.TestCase):
                     ytdlp.search("/x", "youtube", "a", 1)
 
 
+    def test_search_and_info_run_in_a_temp_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            seen = []
+
+            def fake_run(args, **kw):
+                cwd = kw.get("cwd")
+                seen.append(cwd)
+                self.assertTrue(cwd and os.path.isdir(cwd))
+                self.assertTrue(os.path.basename(cwd).startswith(".ytsample-"))
+                if "--flat-playlist" in args:
+                    return done(fixture("yt_flat.json"))
+                return done(json.dumps({"license": None, "duration": 5}))
+            with mock.patch.object(ytdlp.subprocess, "run", side_effect=fake_run):
+                ytdlp.search(d, "youtube", "tavern", 1)
+                ytdlp.info(d, "youtube", "vyg5jJrZ42s")
+            self.assertEqual(len(seen), 2)
+            for cwd in seen:
+                self.assertEqual(os.path.dirname(cwd), os.path.join(d, "cache"))
+                self.assertFalse(os.path.exists(cwd))
+
 class PageUrlTests(unittest.TestCase):
     def test_good(self):
         self.assertEqual(ytdlp.page_url("youtube", "vyg5jJrZ42s"), "https://www.youtube.com/watch?v=vyg5jJrZ42s")
@@ -428,6 +448,65 @@ class SampleStreamTests(unittest.TestCase):
                 ytdlp.sample_stream("/x", "soundcloud", "a/b/c")
         popen.assert_not_called()
 
+
+    def _in_data(self, fn):
+        """Run fn(data_dir, procs) with fake Popen and a real data folder; returns procs."""
+        procs, fp = self._procs()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ytdlp.subprocess, "Popen", fp):
+            fn(d, procs)
+        return procs
+
+    def test_runs_in_own_temp_folder_removed_on_close(self):
+        def check(d, procs):
+            s = ytdlp.sample_stream(d, "soundcloud", "user/track")
+            cwd = procs[0].kw.get("cwd")
+            self.assertTrue(cwd)
+            self.assertEqual(os.path.dirname(cwd), os.path.join(d, "cache"))
+            self.assertTrue(os.path.basename(cwd).startswith(".ytsample-"))
+            self.assertTrue(os.path.isdir(cwd))
+            self.assertEqual(procs[1].kw.get("cwd"), cwd)
+            s.close()
+            self.assertFalse(os.path.exists(cwd))
+            s.close()  # again: no error
+        self._in_data(check)
+
+    def test_watchdog_removes_temp_folder(self):
+        def check(d, procs):
+            with mock.patch.object(ytdlp, "SAMPLE_WATCHDOG", 0.05):
+                s = ytdlp.sample_stream(d, "soundcloud", "user/track")
+            cwd = procs[0].kw["cwd"]
+            import time
+            time.sleep(0.4)
+            self.assertFalse(os.path.exists(cwd))
+            s.close()
+        self._in_data(check)
+
+    def test_start_failure_removes_temp_folder(self):
+        procs, fp = self._procs(fail_second=True)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ytdlp.subprocess, "Popen", fp):
+            with self.assertRaises(SourceError):
+                ytdlp.sample_stream(d, "soundcloud", "user/track")
+            self.assertEqual([n for n in os.listdir(os.path.join(d, "cache")) if n.startswith(".ytsample-")], [])
+
+    def test_old_leftovers_swept_on_start(self):
+        def check(d, procs):
+            old_dir = os.path.join(d, "cache", ".ytsample-left")
+            os.makedirs(old_dir)
+            t = os.path.getmtime(old_dir) - 2 * 3600
+            os.utime(old_dir, (t, t))
+            s = ytdlp.sample_stream(d, "soundcloud", "user/track")
+            self.assertFalse(os.path.exists(old_dir))
+            s.close()
+        self._in_data(check)
+
+    def test_unwritable_data_folder_falls_back(self):
+        procs, fp = self._procs()
+        with mock.patch.object(ytdlp.subprocess, "Popen", fp):
+            s = ytdlp.sample_stream("/nonexistent/data", "youtube", "vyg5jJrZ42s")
+        cwd = procs[0].kw["cwd"]
+        self.assertTrue(os.path.isdir(cwd))
+        s.close()
+        self.assertFalse(os.path.exists(cwd))
 
 class UpdateTests(unittest.TestCase):
     def test_update(self):

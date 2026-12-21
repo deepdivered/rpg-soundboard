@@ -4,10 +4,12 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from .common import SourceError, make_result
 
@@ -25,6 +27,11 @@ DOWNLOAD_TIMEOUT = 1800
 UPDATE_TIMEOUT = 300
 SAMPLE_SECONDS = 120
 SAMPLE_WATCHDOG = 150
+# yt-dlp may write fragment files into its working folder (SoundCloud HLS does), and the app's own
+# folder is read-only in the container. So every yt-dlp run gets a fresh scratch folder under
+# <data>/cache, removed when the run ends; leftovers older than SCRATCH_MAX_AGE are swept.
+SCRATCH = ".ytsample-"
+SCRATCH_MAX_AGE = 3600
 
 _YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _SC_PART = re.compile(r"[A-Za-z0-9_-]+")
@@ -89,6 +96,53 @@ def license_badge(text):
     return "unknown", False
 
 
+def scratch_parent(data_dir):
+    return os.path.join(data_dir, "cache")
+
+
+def sweep_scratch(folder, now=None, max_age=SCRATCH_MAX_AGE):
+    """Remove SCRATCH* folders in folder (not below it) older than max_age. Returns how many.
+
+    Only real folders whose name starts with SCRATCH; links and files are left alone.
+    """
+    now = time.time() if now is None else now
+    removed = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for n in names:
+        if not n.startswith(SCRATCH):
+            continue
+        p = os.path.join(folder, n)
+        try:
+            st = os.lstat(p)
+            if stat.S_ISDIR(st.st_mode) and now - st.st_mtime > max_age:
+                shutil.rmtree(p)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def make_scratch(data_dir):
+    """A new empty scratch folder for one yt-dlp run (caller removes it).
+
+    Under <data>/cache (old leftovers swept first); if that can't be written, the system temp folder.
+    """
+    parent = scratch_parent(data_dir)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        sweep_scratch(parent)
+        return tempfile.mkdtemp(prefix=SCRATCH, dir=parent)
+    except OSError:
+        pass
+    try:
+        return tempfile.mkdtemp(prefix=SCRATCH)
+    except OSError as e:
+        raise SourceError("could not make a work folder (%s)" % (e.strerror or e))
+
+
 def _fail_text(proc_stderr):
     lines = [l.strip() for l in (proc_stderr or "").splitlines() if l.strip()]
     errs = [l for l in lines if l.startswith("ERROR")]
@@ -97,10 +151,10 @@ def _fail_text(proc_stderr):
     return " (%s)" % last if last else ""
 
 
-def _run(args, timeout, what):
+def _run(args, timeout, what, cwd=None):
     """Run a command without a shell. Every failure becomes a SourceError in plain words."""
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd)
     except FileNotFoundError:
         raise SourceError("the %s tool is not installed" % what)
     except subprocess.TimeoutExpired:
@@ -110,6 +164,15 @@ def _run(args, timeout, what):
     if p.returncode != 0:
         raise SourceError("%s could not do that%s" % (what, _fail_text(p.stderr)))
     return p.stdout
+
+
+def _run_scratch(data_dir, args, timeout, what):
+    """_run with a fresh writable working folder that is removed afterwards."""
+    tmp = make_scratch(data_dir)
+    try:
+        return _run(args, timeout, what, cwd=tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _json(text, what):
@@ -173,7 +236,7 @@ def search(data_dir, site, q, page):
         return []
     count = PAGE_SIZE * page
     args = binary(data_dir) + ["--flat-playlist", "-J", "--no-warnings", "--", "%s%d:%s" % (prefix, count, q)]
-    data = _json(_run(args, SEARCH_TIMEOUT, SITES[site]["name"]), SITES[site]["name"])
+    data = _json(_run_scratch(data_dir, args, SEARCH_TIMEOUT, SITES[site]["name"]), SITES[site]["name"])
     entries = data.get("entries")
     if not isinstance(entries, list):
         raise SourceError("%s gave an answer we could not read" % SITES[site]["name"])
@@ -190,7 +253,7 @@ def info(data_dir, site, ident):
     url = page_url(site, ident)
     name = SITES[site]["name"]
     args = binary(data_dir) + ["-J", "--no-playlist", "--no-warnings", "--skip-download", "--", url]
-    data = _json(_run(args, INFO_TIMEOUT, name), name)
+    data = _json(_run_scratch(data_dir, args, INFO_TIMEOUT, name), name)
     lic, free = license_badge(data.get("license") if isinstance(data.get("license"), str) else None)
     return {
         "license": lic,
@@ -201,10 +264,14 @@ def info(data_dir, site, ident):
 
 
 class SampleStream:
-    """A running sample: read .stdout (MP3 bytes), then call close(). close() is safe to call twice."""
+    """A running sample: read .stdout (MP3 bytes), then call close(). close() is safe to call twice.
 
-    def __init__(self, src, ff, limit=None):
+    close() also removes the run's scratch folder (workdir).
+    """
+
+    def __init__(self, src, ff, limit=None, workdir=None):
         self._src, self._ff = src, ff
+        self._workdir = workdir
         self.stdout = ff.stdout
         self._lock = threading.Lock()
         self._closed = False
@@ -220,6 +287,8 @@ class SampleStream:
         self._timer.cancel()
         for proc in (self._ff, self._src):
             _stop(proc)
+        if self._workdir:
+            shutil.rmtree(self._workdir, ignore_errors=True)
 
 
 def _stop(proc):
@@ -243,25 +312,28 @@ def sample_stream(data_dir, site, ident):
     """Start yt-dlp piped into ffmpeg and return a SampleStream (.stdout = short MP3, .close()).
 
     A watchdog closes it after SAMPLE_WATCHDOG seconds even if the caller forgets.
+    Both run in their own scratch folder (SoundCloud HLS writes fragment files there), removed on close.
     """
     url = page_url(site, ident)
+    tmp = make_scratch(data_dir)
     src = ff = None
     try:
         src = subprocess.Popen(
             binary(data_dir) + ["-q", "--no-warnings", "--no-playlist", "-f", "bestaudio", "-o", "-", "--", url],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=tmp)
         ff = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn", "-t", str(SAMPLE_SECONDS),
              "-f", "mp3", "-b:a", "128k", "pipe:1"],
-            stdin=src.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            stdin=src.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=tmp)
     except OSError as e:
         for proc in (ff, src):
             if proc is not None:
                 _stop(proc)
+        shutil.rmtree(tmp, ignore_errors=True)
         raise SourceError("could not start the sample (%s)" % e)
     if src.stdout is not None:
         src.stdout.close()  # ffmpeg owns the pipe now
-    return SampleStream(src, ff)
+    return SampleStream(src, ff, workdir=tmp)
 
 
 def _kill_group(proc):
@@ -300,7 +372,7 @@ def download(data_dir, site, ident, dest_mp3, progress):
         ]
         try:
             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                    errors="replace", start_new_session=True)
+                                    errors="replace", start_new_session=True, cwd=tmp)
         except FileNotFoundError:
             raise SourceError("the %s tool is not installed" % name)
         except OSError as e:
