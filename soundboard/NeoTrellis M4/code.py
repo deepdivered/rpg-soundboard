@@ -872,9 +872,14 @@ def free_voice(voices):
 
 
 def make_room(key, slot):
-    """Layer mode, all voices busy: the oldest fades out quickly, then this sound
-    takes its voice. Returns the voice if it's free now, else None (queued)."""
-    candidates = [v for v in started if v not in queued] or list(started)
+    """Layer mode, all voices busy: a sound fades out quickly, then this sound
+    takes its voice. Returns the voice if it's free now, else None (queued).
+    Picks, oldest first: a voice already fading out, then a playing voice. If every
+    voice already has a sound waiting, the oldest waiting one is replaced by this press."""
+    if pending is not None:
+        return None  # a scene is about to take every voice: don't hold it up
+    waiting = [v for v in started if v not in queued]
+    candidates = [v for v in waiting if v in fading] or waiting or list(started)
     voice = candidates[0] if candidates else MUSIC_VOICE
     for k in [k for k in holds if holds[k][0] == voice]:
         del holds[k]
@@ -957,6 +962,7 @@ def press_scene(slot):
         pending = None
     elif scene_on == slot:
         end_scene()  # scene off
+        queued.clear()
         fade_out([v for v in playing if playing[v] == slot])
     else:
         end_scene()
@@ -1125,8 +1131,8 @@ while True:
             next_track = (PLAYLISTS and (v == MUSIC_VOICE or LAYER) and v not in fading
                           and pending is None and v not in queued and b is not None and b["kind"] == "music" and len(b["files"]) > 1)
             stop(v)
-            if next_track:
-                start(MUSIC_VOICE, slot, fade_in=True)
+            if next_track:  # layer mode: the playlist keeps its own voice
+                start(v if LAYER else MUSIC_VOICE, slot, fade_in=True)
 
     # Fades, the music dip and overall volume
     dip = any(v in playing and v not in looping and v not in fading

@@ -150,6 +150,80 @@ class PlayModeTest(BoardCase):
                           (self.starts(r, "a.mp3")[0]["voice"], self.starts(r, "b.mp3")[0]["voice"])])
 
 
+class LayerFixTest(BoardCase):
+    """Review fixes: playlists keep their voice, rapid presses, make_room choices, scenes."""
+
+    def test_playlist_next_track_stays_on_its_voice(self):
+        playlist = {"button": 2, "type": "music", "files": ["p1.mp3", "p2.mp3"], "loop": False}
+        self.setup_json([music(1, "a.mp3"), playlist], {"play_mode": "layer"})
+        r = self.run_board("0.1:1,0.2:2", seconds=4)
+        a = self.starts(r, "a.mp3")
+        self.assertEqual(len(a), 1)  # the loop never restarts
+        tracks = [p for p in r["played"] if p["file"].endswith(("p1.mp3", "p2.mp3"))]
+        self.assertGreaterEqual(len(tracks), 3)  # the playlist moves on
+        self.assertEqual({p["voice"] for p in tracks}, {tracks[0]["voice"]})
+        self.assertNotEqual(tracks[0]["voice"], a[0]["voice"])
+        self.assertFalse([s for s in r["stopped"] if s["voice"] == a[0]["voice"]])
+
+    def test_classic_playlist_still_on_music_voice(self):
+        playlist = {"button": 2, "type": "music", "files": ["p1.mp3", "p2.mp3"], "loop": False}
+        self.setup_json([playlist], {"play_mode": "classic"})
+        r = self.run_board("0.1:2", seconds=3)
+        tracks = [p for p in r["played"] if p["file"].endswith(("p1.mp3", "p2.mp3"))]
+        self.assertGreaterEqual(len(tracks), 2)
+        self.assertEqual({p["voice"] for p in tracks}, {0})
+
+    def rapid(self, presses):
+        buttons = [music(1, "a.mp3"), music(2, "b.mp3"), music(3, "c.mp3")]
+        buttons += [effect(n, "e%d.mp3" % n) for n in range(4, 9)]
+        self.setup_json(buttons, {"play_mode": "layer"})
+        return self.run_board("0.1:1,0.15:2,0.2:3," + presses, seconds=2)
+
+    def test_rapid_presses_last_one_plays(self):
+        for count in (4, 5):
+            buttons = list(range(4, 4 + count))
+            presses = ",".join("%.2f:%d" % (0.5 + 0.02 * i, n) for i, n in enumerate(buttons))
+            r = self.rapid(presses)
+            self.assertEqual(len(self.starts(r, "e%d.mp3" % buttons[-1])), 1, count)
+            self.tearDown()
+            self.setUp()
+
+    def test_rapid_presses_fill_every_voice(self):
+        r = self.rapid("0.5:4,0.52:5,0.54:6")
+        voices = {self.starts(r, "e%d.mp3" % n)[0]["voice"] for n in (4, 5, 6)}
+        self.assertEqual(len(voices), 3)  # each took its own voice, none dropped
+
+    def test_make_room_prefers_a_fading_voice(self):
+        self.setup_json([music(1, "a.mp3"), music(2, "b.mp3"), music(3, "c.mp3"),
+                         effect(4, "d.mp3")], {"play_mode": "layer"})
+        r = self.run_board("0.1:1,0.2:2,0.3:3,0.6:2,0.62:4", seconds=1.5)
+        b, d = self.starts(r, "b.mp3")[0], self.starts(r, "d.mp3")
+        self.assertEqual(len(d), 1)
+        self.assertEqual(d[0]["voice"], b["voice"])
+        a = self.starts(r, "a.mp3")[0]["voice"]
+        self.assertFalse([s for s in r["stopped"] if s["voice"] == a])
+
+    def test_scene_press_clears_queued_sound(self):
+        self.sample("rain.mp3")
+        scene = {"button": 5, "type": "scene", "label": "storm",
+                 "sounds": [{"file": "rain.mp3", "volume": 100, "mode": "loop"}]}
+        self.setup_json([music(1, "a.mp3"), music(2, "b.mp3"), music(3, "c.mp3"),
+                         effect(4, "d.mp3"), scene], {"play_mode": "layer"})
+        r = self.run_board("0.1:1,0.2:2,0.3:3,0.6:4,0.62:5", seconds=3)
+        self.assertEqual(self.starts(r, "d.mp3"), [])
+        self.assertEqual(len(self.starts(r, "rain.mp3")), 1)
+
+    def test_effect_during_waiting_scene_does_not_block_it(self):
+        self.sample("rain.mp3")
+        scene = {"button": 5, "type": "scene", "label": "storm",
+                 "sounds": [{"file": "rain.mp3", "volume": 100, "mode": "loop"}]}
+        self.setup_json([music(1, "a.mp3"), music(2, "b.mp3"), music(3, "c.mp3"),
+                         effect(4, "d.mp3", fade=True), scene], {"play_mode": "layer"})
+        r = self.run_board("0.1:1,0.2:2,0.3:3,0.6:5,0.62:4:hold", seconds=3)
+        self.assertEqual(len(self.starts(r, "rain.mp3")), 1)
+        self.assertLess(self.starts(r, "rain.mp3")[0]["t"], 1.6)
+
+
 class FadeTest(BoardCase):
     def stop_button(self):
         return {"button": 32, "type": "stop"}
@@ -187,6 +261,15 @@ class FadeTest(BoardCase):
         self.assertIs(r["banks"][0]["1"]["fade"], False)
         self.assertIs(r["banks"][0]["2"]["fade"], True)
         self.assertIsNone(r["banks"][0]["3"]["fade"])
+
+    def test_fade_words_match_whole_words_only(self):
+        self.sample("01 fadeout boom.mp3")
+        self.sample("02 nofades hit.mp3")
+        self.sample("03 bgm_road loop-nofade.mp3")
+        r = self.run_board("", seconds=0.2)
+        self.assertIsNone(r["banks"][0]["1"]["fade"])
+        self.assertIsNone(r["banks"][0]["2"]["fade"])
+        self.assertIs(r["banks"][0]["3"]["fade"], False)
 
 
 class LightShowTest(BoardCase):

@@ -307,8 +307,8 @@ function renderEditor() {
     const def = build.options.fades !== false;
     const c = h("input", { type: "checkbox", checked: typeof b.fade === "boolean" ? b.fade : def });
     c.onchange = () => set((x) => { if (c.checked === def) delete x.fade; else x.fade = c.checked; });
-    ed.append(h("div", { class: "field" }, h("label", {}, c, " Fade in / out"),
-      h("div", { class: "small" }, (b.type === "music" ? "Ticked: fades in and out. " : "Ticked: fades out when stopped or replaced (effects always start at once). ")
+    ed.append(h("div", { class: "field" }, h("label", {}, c, b.type === "music" ? " Fade in / out" : " Fade out when stopped"),
+      h("div", { class: "small" }, (b.type === "music" ? "Ticked: fades in and out. " : "Ticked: fades out when stopped or replaced. Effects always start at once. ")
         + `Unticked: starts and stops instantly. Options default: ${def ? "on" : "off"}.`)));
   }
   if (b.type === "effect") {
@@ -486,7 +486,7 @@ function renderOptions() {
     }
   }
   PLAY_OPTS.forEach((k) => pl.append(optSwitch(k)));
-  pl.append(h("p", { class: "hint" }, "Each effect or music button has its own \"Fade in / out\" tick box (Studio, Edit). It starts out matching Fades here."));
+  pl.append(h("p", { class: "hint" }, "Each music button has its own \"Fade in / out\" tick box and each effect a \"Fade out when stopped\" box (Studio, Edit). They start out matching Fades here."));
   // Lights: welcome and idle shows, which effects they use, pulse and dimming
   const li = $("#optLights");
   li.innerHTML = "";
@@ -674,9 +674,14 @@ const Sim = (() => {
   }
   // ---- layer mode (like press_layer on the board)
   const freeVoice = (list) => list.find((v) => !playing(v) && !queued.has(v));
+  // all busy: take, oldest first, a voice already fading out, then a playing one;
+  // if every voice has a sound waiting, this press replaces the oldest waiting one
   function makeRoom(key, slot) {
-    const c = started.filter((v) => !queued.has(v));
-    const v = c.length ? c[0] : started.length ? started[0] : 0;
+    if (pending) return null; // a scene is about to take every voice
+    const waiting = started.filter((v) => !queued.has(v));
+    const fadingNow = waiting.filter((v) => voices[v].fading);
+    const c = fadingNow.length ? fadingNow : waiting.length ? waiting : started;
+    const v = c.length ? c[0] : 0;
     for (const [k, x] of [...holds]) if (x[0] === v) holds.delete(k);
     for (const [k, x] of [...heldPlay]) if (x === v) heldPlay.delete(k);
     if (voices[v].noFade || !playing(v)) { stopVoice(v); queued.delete(v); return v; }
@@ -754,18 +759,21 @@ const Sim = (() => {
     if (!build) return;
     const sound = opt("welcome") && build.welcome && build.welcome.src;
     if (!opt("welcome_show") && !sound) return;
-    let buf = null;
-    if (sound) buf = await load(build.welcome.src);
-    const now = performance.now() / 1000;
-    show = { kind: "welcome", began: now, sound: !!buf, effects: opt("welcome_show") ? showEffects() : ["swirl"] };
+    // the welcome state is set before the sound loads, so a press while it loads already skips it
+    const me = { kind: "welcome", began: performance.now() / 1000, sound: !!sound, loading: !!sound,
+                 effects: opt("welcome_show") ? showEffects() : ["swirl"] };
+    show = me;
+    if (!timer) timer = setInterval(tick, 10);
+    const buf = sound ? await load(build.welcome.src) : null;
+    if (show !== me) return; // skipped (or reset) while loading
+    me.loading = false; me.began = performance.now() / 1000; me.sound = !!buf;
     if (!opt("welcome_show") && !buf) { show = null; return; }
     if (buf) {
       welcomeNode = ctx.createBufferSource(); welcomeNode.buffer = buf;
       const g = ctx.createGain(); g.gain.value = 1; welcomeNode.connect(g).connect(masterNode);
-      const me = welcomeNode; me.onended = () => { if (welcomeNode === me && show && show.kind === "welcome") show.ended = true; };
+      const node = welcomeNode; node.onended = () => { if (welcomeNode === node && show === me) me.ended = true; };
       welcomeNode.start();
     }
-    if (!timer) timer = setInterval(tick, 10);
   }
   function previewShow() {
     if (!build) return;
@@ -791,7 +799,7 @@ const Sim = (() => {
     else if (b.type === "duck") { /* while held */ }
     else if (b.type === "scene") {
       if (pending && pending[0] === "scene" && same(pending[1], slot)) pending = null;
-      else if (same(sceneOn, slot)) { sceneOn = null; extras = []; fadeOut(busy().filter((v) => same(voices[v].slot, slot))); }
+      else if (same(sceneOn, slot)) { sceneOn = null; extras = []; queued.clear(); fadeOut(busy().filter((v) => same(voices[v].slot, slot))); }
       else { sceneOn = null; extras = []; queued.clear(); fadeOut(busy()); pending = ["scene", slot]; }
     } else if (layer()) {
       if (b.type === "music" && pending) pending = null; // music instead of the waiting scene
@@ -816,7 +824,7 @@ const Sim = (() => {
   function tick() {
     if (!build) return;
     const now = performance.now() / 1000;
-    if (show && show.kind === "welcome" && (show.sound ? show.ended : now - show.began >= 5)) endShow();
+    if (show && show.kind === "welcome" && !show.loading && (show.sound ? show.ended : now - show.began >= 5)) endShow();
     if (!voices.length) { if (currentTab === "sim") paint(now); return; }
     for (const [key, v] of [...heldPlay]) if (!pressed.has(key)) { heldPlay.delete(key); voices[v].fading = true; voices[v].fast = true; }
     const talking = [...pressed].some((n) => { const b = B([cur, n]); return b && b.type === "duck"; });
@@ -836,7 +844,7 @@ const Sim = (() => {
         const slot = voices[v].slot, b = B(slot);
         const next = opt("playlists") && (v === 0 || layer()) && !voices[v].fading && !pending && !queued.has(v) && b && b.type === "music" && filesOf(b).length > 1;
         stopVoice(v);
-        if (next) start(0, slot, { fadeIn: true });
+        if (next) start(layer() ? v : 0, slot, { fadeIn: true }); // layer: the playlist keeps its voice
       }
     }
     const all = voices.map((_, i) => i);

@@ -294,7 +294,7 @@ Scenes replace everything in both modes.
 
 - **Music buttons:** press to start, press again to fade it out.
 - **Effect buttons:** tap to play. The music dips while an effect plays.
-- **Fades:** **FADES** in code.py (or **Options → Fades**) is the default for every button. Each music or effect button can switch it off or on for itself (a **Fade in / out** tick box in the builder app, or **nofade** / **fade** in the file name). A button without fades starts and stops instantly. Effects always start at once; their fade is for stopping.
+- **Fades:** **FADES** in code.py (or **Options → Fades**) is the default for every button. Each music or effect button can switch it off or on for itself: in the builder app, music buttons have a **Fade in / out** tick box and effect buttons a **Fade out when stopped** tick box; in file names, use the words **nofade** or **fade**. A button without fades starts and stops instantly. Effects always start at once, so for them the setting is only about fading out when they're stopped or make room for another sound.
 - **Loop an effect:** hold its button for a moment. It turns yellow and repeats. Tap it again to stop. Looping effects don't dip the music.
 - A button turns white while its sound plays.
 

@@ -109,6 +109,13 @@ class ExporterTest(unittest.TestCase):
         name = [f["zip"] for f in files if f["zip"].startswith("samples/04")][0]
         self.assertEqual(name, "samples/04 boom.mp3")
 
+    def test_label_words_containing_fade_are_kept(self):
+        # the board only reads whole words, so "fadeout" is a plain word
+        buttons = {"5": {"type": "effect", "label": "Fadeout boom", "sounds": [sound("x.mp3")]}}
+        _, files, _ = self.plan(buttons=buttons)
+        name = [f["zip"] for f in files if f["zip"].startswith("samples/05")][0]
+        self.assertEqual(name, "samples/05 fadeout boom.mp3")
+
 
 if __name__ == "__main__":
     unittest.main()

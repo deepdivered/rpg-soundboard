@@ -10,7 +10,8 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
 1. **Builds** – saved builds. Open, copy, rename, delete (moved to `data/trash`), download the zip.
 2. **Studio** – the 4 x 8 grid with a **▶ Play / ✎ Edit** switch at the top.
    - **Edit:** bank tabs (up to 3). Click a button to set its type (effect, music, scene, stop, volume
-     up/down, push-to-duck, bank), label, color, volume, loop / hold, **Fade in / out**, and its sounds.
+     up/down, push-to-duck, bank), label, color, volume, loop / hold, the fade tick box (**Fade in / out** on music,
+     **Fade out when stopped** on effects, which always start at once), and its sounds.
      The fade tick box starts out matching the Fades option; untick it and that button starts and stops instantly. Sounds come from an
      upload, from earlier uploads, or from a folder on the server. Several sounds on an effect = a random
      one each press; on music = a playlist. Drag a button onto another to swap them.
