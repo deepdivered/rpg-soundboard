@@ -613,27 +613,15 @@ function FindOnline(container, opts = {}) {
     h("label", {}, allRadio, " Show all"), h("label", {}, freeRadio, " Only free", h("span", { class: "fo-long" }, " (CC0 / CC BY / CC BY-NC / Tabletop Audio)")),
     h("span", { class: "small" }, "YouTube and SoundCloud rarely list a license, so they mostly show under Show all."));
 
-  // --- save to
-  const setSel = h("select", { class: "fo-set" });
-  const typeSel = h("select", { class: "fo-type" });
-  const dlId = "foSub" + FO_INSTANCES.length;
-  const subIn = h("input", { class: "fo-subin", placeholder: "subfolder (optional)", list: dlId, autocomplete: "off" });
-  const subList = h("datalist", { id: dlId });
-  const useTick = h("input", { type: "checkbox", checked: true });
+  // --- save: where to put it is asked on each Save (setting / type / folder)
   const saveMsg = h("div", { class: "small" });
-  const saveBox = h("div", { class: "fo-saveto" },
-    h("span", { class: "fo-lab" }, "Save to"), setSel, h("span", { class: "small" }, "/"), typeSel,
-    h("span", { class: "small" }, "/"), subIn, subList,
-    useHere ? h("label", { class: "fo-use" }, useTick, " also use it here") : null, saveMsg);
-  const keepTarget = () => foKeep("foSaveTo", { setting: setSel.value, type: typeSel.value, subfolder: subIn.value.trim() });
-  setSel.onchange = typeSel.onchange = () => { keepTarget(); loadSubfolders(); };
-  subIn.onchange = keepTarget;
+  let openPanel = null;
 
   const msg = h("div", { class: "fo-msg" });
   const results = h("div", { class: "fo-results" });
   container.innerHTML = "";
   container.append(h("div", { class: "fo" },
-    h("div", { class: "fo-bar" }, qIn, goBtn), srcRow, freeRow, saveBox, msg, results));
+    h("div", { class: "fo-bar" }, qIn, goBtn), srcRow, freeRow, saveMsg, msg, results));
 
   function fillOptions(sel, values, want) {
     sel.innerHTML = "";
@@ -642,24 +630,67 @@ function FindOnline(container, opts = {}) {
   }
   async function loadFolders() {
     try { folders = await api("/api/library-folders"); } catch (e) { saveMsg.className = "small bad"; saveMsg.textContent = e.message; return; }
-    let t = foStore("foSaveTo", {});
-    if (!t || typeof t !== "object") t = {};
-    fillOptions(setSel, folders.settings, t.setting);
-    fillOptions(typeSel, folders.types, t.type);
-    // a remembered subfolder only makes sense under the remembered setting
-    if (typeof t.subfolder === "string" && !subIn.value && folders.settings.includes(t.setting)) subIn.value = t.subfolder;
     const none = !folders.settings.length;
     saveMsg.className = none ? "small bad" : "small";
     saveMsg.textContent = none ? "No sound library found on the server, so sounds can't be saved yet." : "";
-    loadSubfolders();
   }
-  async function loadSubfolders() {
-    subList.innerHTML = "";
-    if (!setSel.value || !typeSel.value) return;
-    try {
-      const d = await api("/api/folder?root=" + encodeURIComponent("Sound library") + "&path=" + encodeURIComponent(setSel.value + "/" + typeSel.value));
-      for (const n of d.dirs || []) subList.append(h("option", { value: n }));
-    } catch (e) { /* folder not made yet, or the library isn't browsable: just no suggestions */ }
+  const NEW_DIR = "\u0001new";
+  // the "Save to" box under one result: setting, type, folder (the folders already there, or a new one)
+  function savePanel(r, btn, line) {
+    if (openPanel) { openPanel.remove(); openPanel = null; }
+    if (!folders || !folders.settings.length) {
+      line.className = "fo-line small bad"; line.textContent = "No sound library folder to save into yet."; return;
+    }
+    let t = foStore("foSaveTo", {});
+    if (!t || typeof t !== "object") t = {};
+    const setS = h("select"), typeS = h("select"), subS = h("select");
+    const newIn = h("input", { class: "fo-newdir hidden", placeholder: "new folder name", autocomplete: "off", maxlength: 80 });
+    const use = h("input", { type: "checkbox", checked: true });
+    fillOptions(setS, folders.settings, t.setting);
+    fillOptions(typeS, folders.types, t.type);
+    const showNew = () => newIn.classList.toggle("hidden", subS.value !== NEW_DIR);
+    let ask = 0;
+    async function loadSubs(want) {
+      const my = ++ask;
+      let dirs = [];
+      try {
+        const d = await api("/api/folder?root=" + encodeURIComponent("Sound library") + "&path=" + encodeURIComponent(setS.value + "/" + typeS.value));
+        dirs = (d.dirs || []).filter((n) => n && n[0] !== "_" && n[0] !== ".");
+      } catch (e) { /* that type folder doesn't exist yet: no subfolders */ }
+      if (my !== ask) return;
+      subS.innerHTML = "";
+      subS.append(h("option", { value: "" }, "(straight into " + typeS.value + ")"));
+      for (const n of dirs) subS.append(h("option", { value: n }, n));
+      subS.append(h("option", { value: NEW_DIR }, "➕ New folder…"));
+      if (want && dirs.includes(want)) subS.value = want;
+      else if (want) { subS.value = NEW_DIR; newIn.value = want; }
+      showNew();
+    }
+    subS.onchange = () => { showNew(); if (subS.value === NEW_DIR) newIn.focus(); };
+    setS.onchange = typeS.onchange = () => loadSubs("");
+    loadSubs(t.setting === setS.value && t.type === typeS.value && typeof t.subfolder === "string" ? t.subfolder : "");
+    const go = h("button", { class: "primary" }, "💾 Save here");
+    const cancel = h("button", {}, "Cancel");
+    const panel = h("div", { class: "fo-panel" },
+      h("div", { class: "fo-plab" }, "Save where?"),
+      h("label", {}, h("span", {}, "Setting"), setS),
+      h("label", {}, h("span", {}, "Type"), typeS),
+      h("label", {}, h("span", {}, "Folder"), subS),
+      newIn,
+      useHere ? h("label", { class: "fo-use" }, use, " also use it here") : null,
+      h("div", { class: "fo-pbtns" }, go, cancel));
+    const close = () => { panel.remove(); if (openPanel === panel) openPanel = null; };
+    cancel.onclick = close;
+    go.onclick = () => {
+      const sub = subS.value === NEW_DIR ? newIn.value.trim() : subS.value;
+      if (subS.value === NEW_DIR && !sub) { newIn.focus(); return; }
+      const target = { setting: setS.value, type: typeS.value, subfolder: sub };
+      foKeep("foSaveTo", target);
+      close();
+      doSave(r, btn, line, target, useHere && use.checked);
+    };
+    line.after(panel);
+    openPanel = panel;
   }
   function refreshSources() {
     const keySet = !!(foSettings && foSettings.freesound_key_set);
@@ -744,22 +775,40 @@ function FindOnline(container, opts = {}) {
       // an Internet Archive item: open it to see the sounds inside
       const files = h("div", { class: "fo-files hidden" });
       const openBtn = h("button", { class: "fo-open" }, "📂 Files");
-      let loaded = false;
-      openBtn.onclick = async () => {
-        const show = files.classList.contains("hidden");
+      const firstPlay = h("button", { class: "fo-playbtn", title: "Play the first sound in it" }, "▶");
+      let loaded = null; // list of [file, its ▶ button, its status line]
+      const loadFiles = async () => {
+        if (loaded) return loaded;
+        line.className = "fo-line small"; line.textContent = "Opening…";
+        try {
+          const list = await api("/api/online/archive-files?id=" + encodeURIComponent(r.id) + "&q=" + encodeURIComponent((last && last.q) || ""));
+          loaded = [];
+          line.textContent = list.length ? "" : "No sound files in this item.";
+          for (const f of list) {
+            const parts = resultRow(f, true);
+            files.append(...parts);
+            loaded.push([f, parts[0].querySelector(".fo-playbtn"), parts[1]]);
+          }
+        } catch (e) { line.className = "fo-line small bad"; line.textContent = e.message; }
+        return loaded;
+      };
+      const showFiles = (show) => {
         files.classList.toggle("hidden", !show);
         openBtn.textContent = show ? "📂 Close" : "📂 Files";
         if (!show) FoPlayer.stopWithin(files);
-        if (!show || loaded) return;
-        line.className = "fo-line small"; line.textContent = "Opening…";
-        try {
-          const list = await api("/api/online/archive-files?id=" + encodeURIComponent(r.id));
-          loaded = true;
-          line.textContent = list.length ? "" : "No sound files in this item.";
-          for (const f of list) files.append(...resultRow(f, true));
-        } catch (e) { line.className = "fo-line small bad"; line.textContent = e.message; }
       };
-      row.append(h("span", { class: "fo-gap" }), title, openBtn);
+      openBtn.onclick = async () => {
+        const show = files.classList.contains("hidden");
+        showFiles(show);
+        if (show) await loadFiles();
+      };
+      // ▶ on the item: open it and play its first sound (the same as that file's own ▶)
+      firstPlay.onclick = async () => {
+        showFiles(true);
+        const list = await loadFiles();
+        if (list && list.length && list[0][1]) list[0][1].click();
+      };
+      row.append(firstPlay, title, openBtn);
       return [row, line, files];
     }
     const playBtn = h("button", { class: "fo-playbtn", title: "Play a sample" }, "▶");
@@ -771,23 +820,20 @@ function FindOnline(container, opts = {}) {
     };
     playBtn.onclick = () => FoPlayer.toggle(r, playBtn, line, onInfo);
     const saveBtn = h("button", { class: "primary fo-savebtn" }, "💾 Save");
-    saveBtn.onclick = () => doSave(r, saveBtn, line);
+    saveBtn.onclick = () => savePanel(r, saveBtn, line);
     row.append(playBtn, title, saveBtn);
     return [row, line];
   }
 
   // --- save: start a job, then poll it
-  async function doSave(r, btn, line) {
+  async function doSave(r, btn, line, target, wantUse) {
     const show = (text, cls) => { line.className = "fo-line small " + (cls || ""); line.textContent = text; };
-    if (!setSel.value || !typeSel.value) { show("No library folder to save into yet.", "bad"); return; }
-    keepTarget();
     const session = pickSession;
-    const wantUse = useHere && useTick.checked;
     btn.disabled = true;
     show("Saving…");
     let job;
     try {
-      job = (await jpost("/api/online/save", { result: r, setting: setSel.value, type: typeSel.value, subfolder: subIn.value.trim() })).job;
+      job = (await jpost("/api/online/save", { result: r, setting: target.setting, type: target.type, subfolder: target.subfolder })).job;
     } catch (e) { show(e.message, "bad"); btn.disabled = false; return; }
     let misses = 0;
     for (;;) {

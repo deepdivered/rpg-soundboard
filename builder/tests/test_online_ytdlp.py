@@ -56,18 +56,31 @@ class SearchTests(unittest.TestCase):
         self.assertNotIn("shell", call[1] or {})
         self.assertIn("--flat-playlist", args)
         self.assertIn("-J", args)
-        self.assertIn("ytsearch20:tavern", args)
-        self.assertLess(args.index("--"), args.index("ytsearch20:tavern"))
+        self.assertIn("ytsearch20:tavern sound", args)
+        self.assertLess(args.index("--"), args.index("ytsearch20:tavern sound"))
         self.assertTrue(call[1]["timeout"])
 
     def test_search_page_two_keeps_21_to_40(self):
         entries = [{"id": "%011d" % i, "title": "t%d" % i, "duration": 5} for i in range(40)]
         out = json.dumps({"entries": entries})
         res, call = self._search(page=2, out=out)
-        self.assertIn("ytsearch40:tavern", call[0][0])
+        self.assertIn("ytsearch40:tavern sound", call[0][0])
         self.assertEqual(len(res), 20)
         self.assertEqual(res[0]["title"], "t20")
         self.assertEqual(res[-1]["title"], "t39")
+
+    def test_youtube_adds_sound_word(self):
+        res, call = self._search(q="dragon roar")
+        self.assertIn("ytsearch20:dragon roar sound", call[0][0])
+
+    def test_youtube_keeps_query_that_already_says_what_it_is(self):
+        for q in ("tavern music", "rain ambience", "sword sfx", "door sounds", "Forest Ambient", "battle sound effect"):
+            res, call = self._search(q=q)
+            self.assertIn("ytsearch20:" + q, call[0][0], q)
+
+    def test_soundcloud_gets_no_extra_word(self):
+        res, call = self._search(site="soundcloud", q="dragon")
+        self.assertIn("scsearch10:dragon", call[0][0])
 
     def test_search_soundcloud_command(self):
         res, call = self._search(site="soundcloud", q="rain")
@@ -108,7 +121,7 @@ class SearchTests(unittest.TestCase):
     def test_page_coerced(self):
         for bad in ("x", None, 0, -4, float("inf"), float("nan"), [1]):
             res, call = self._search(page=bad)
-            self.assertIn("ytsearch20:tavern", call[0][0], bad)
+            self.assertIn("ytsearch20:tavern sound", call[0][0], bad)
 
     def test_past_max_page_gives_nothing(self):
         with mock.patch.object(ytdlp.subprocess, "run") as run:
@@ -116,7 +129,7 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(ytdlp.search("/x", "soundcloud", "tavern", 50), [])
         run.assert_not_called()
         res, call = self._search(page=ytdlp.MAX_PAGE)
-        self.assertIn("ytsearch%d:tavern" % (20 * ytdlp.MAX_PAGE), call[0][0])
+        self.assertIn("ytsearch%d:tavern sound" % (20 * ytdlp.MAX_PAGE), call[0][0])
 
     def test_search_timeout_passed(self):
         res, call = self._search()

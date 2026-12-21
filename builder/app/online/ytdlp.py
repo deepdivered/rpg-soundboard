@@ -248,6 +248,11 @@ def _map(site, entry):
     )
 
 
+# words that already say what kind of audio is wanted; without one, YouTube searches get " sound" added
+_KIND_WORDS = {"sound", "sounds", "sfx", "effect", "effects", "ambience", "ambient", "ambiance", "music",
+               "song", "songs", "soundtrack", "ost", "asmr", "noise", "noises", "audio"}
+
+
 def search(data_dir, site, q, page):
     """Up to 20 results (SoundCloud 10) for page `page`. yt-dlp can only search 'first N', so ask for size*page and keep the last page."""
     prefix = _site(site)["prefix"]
@@ -257,6 +262,8 @@ def search(data_dir, site, q, page):
     q = re.sub(r"\s+", " ", _CTRL.sub(" ", q or "")).strip()
     if not q:
         return []
+    if site == "youtube" and not (set(re.findall(r"[a-z]+", q.lower())) & _KIND_WORDS):
+        q += " sound"  # "dragon roar" finds music videos and talk; "dragon roar sound" finds the sound
     size = SITES[site].get("page_size", PAGE_SIZE)
     count = size * page
     args = binary(data_dir) + ["--flat-playlist", "-J", "--no-warnings", "--", "%s%d:%s" % (prefix, count, q)]

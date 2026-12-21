@@ -17,7 +17,7 @@ MAX_META_BYTES = 8 * 1024 * 1024
 MAX_FILES = 200
 
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_AUDIO_RE = re.compile(r"\.(mp3|ogg|flac|wav)$", re.I)
+_AUDIO_RE = re.compile(r"\.(mp3|ogg|oga|opus|flac|wav|m4a)$", re.I)
 _ODD_QUERY_CHARS = re.compile(r'[^\w\s.\'-]', re.U)
 
 
@@ -113,9 +113,10 @@ def search(q, free_only, page):
     return out
 
 
-def files(identifier):
-    """Audio files inside one item (.mp3 .ogg .flac .wav). Where an .mp3 exists next to
-    other formats of the same name, only the .mp3 is listed."""
+def files(identifier, q=""):
+    """Audio files inside one item (.mp3 .ogg .oga .opus .flac .wav .m4a). Where an .mp3 exists next to
+    other formats of the same name, only the .mp3 is listed. With a search `q`, files whose names
+    hold more of its words come first (big sound-effect collections hold thousands of files)."""
     if not _valid_id(identifier):
         raise SourceError("that is not a valid Internet Archive item name")
     raw = common.http_get(META_URL + identifier, allowed_only=True, max_bytes=MAX_META_BYTES)
@@ -133,6 +134,11 @@ def files(identifier):
         if not isinstance(name, str) or not _AUDIO_RE.search(name):
             continue
         cands.append((name, f))
+    words = set(re.findall(r"[a-z0-9]+", (q or "").lower())) if isinstance(q, str) else set()
+    if words:
+        def hits(c):
+            return len(words & set(re.findall(r"[a-z0-9]+", c[0].lower())))
+        cands.sort(key=hits, reverse=True)  # stable: same score keeps the item's own order
     has_mp3 = {n[:-4].lower() for n, _ in cands if n.lower().endswith(".mp3")}
     out = []
     for name, f in cands:

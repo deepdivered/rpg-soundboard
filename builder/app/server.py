@@ -504,7 +504,7 @@ def online_search():
 @plain_errors
 def online_archive_files():
     try:
-        return jsonify(archive.files(request.args.get("id", "")))
+        return jsonify(archive.files(request.args.get("id", ""), request.args.get("q", "")[:200]))
     except online_common.SourceError as exc:
         return err(str(exc), 502)
 

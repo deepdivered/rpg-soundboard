@@ -187,7 +187,7 @@ class ReadRouteTests(Base):
             r = self.client.get("/api/online/archive-files?id=some_item")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.get_json()), 1)
-        f.assert_called_once_with("some_item")
+        f.assert_called_once_with("some_item", "")
 
     def test_archive_files_error(self):
         with mock.patch.object(archive, "files", side_effect=SourceError("nope")):

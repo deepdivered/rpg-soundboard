@@ -115,12 +115,15 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
 .fo-srcs, .fo-free { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; margin:6px 0; }
 .fo-src.off { opacity:.55; }
 .fo-free .small { flex-basis:100%; }
-.fo-saveto { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; padding:8px 10px; background:#1a1a22; border:1px solid var(--line); border-radius:8px; }
-.fo-saveto select { max-width:100%; }
-.fo-saveto .fo-subin { flex:1; min-width:120px; }
-.fo-saveto > .small:last-child { flex-basis:100%; }
 .fo-lab { color:var(--dim); font-size:12px; }
 .fo-use { flex-basis:100%; }
+.fo-panel { display:flex; flex-direction:column; gap:8px; margin:4px 0 10px; padding:10px 12px; background:#1a1a22; border:1px solid var(--accent, #7c5cff); border-radius:8px; }
+.fo-plab { font-weight:700; }
+.fo-panel > label:not(.fo-use) { display:flex; align-items:center; gap:8px; }
+.fo-panel > label:not(.fo-use) > span { flex:0 0 64px; color:var(--muted, #aaa); }
+.fo-panel select, .fo-panel .fo-newdir { flex:1; min-width:0; min-height:40px; font-size:16px; }
+.fo-pbtns { display:flex; gap:8px; }
+.fo-pbtns button { min-height:40px; }
 .fo-msg { color:var(--warn); margin:4px 0; }
 .fo-group { margin:12px 0; }
 .fo-group h4 { margin:0 0 4px; font-size:14px; color:#bcb0ff; border-bottom:1px solid var(--line); padding-bottom:3px; }
@@ -148,7 +151,6 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
   nav button { padding:8px 7px; }
   .fo button, .fo-sources button, .pickertabs button { min-height:40px; }
   .fo-playbtn { min-width:44px; }
-  .fo-saveto select { flex:1; min-width:0; }
   .fo-gap { width:44px; }
   .modalbox { padding:10px; }
   .fo-src, .fo-free label { display:inline-flex; align-items:center; min-height:40px; padding:4px 6px 4px 0; }

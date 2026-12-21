@@ -139,6 +139,27 @@ class FilesTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in res], ["item-1/real.WAV"])
         self.assertEqual(res[0]["ext"], "wav")
 
+    def test_files_include_opus_and_m4a(self):
+        res, _ = self._files(meta([{"name": "roar.opus"}, {"name": "rain.m4a"}, {"name": "x.oga"}]))
+        self.assertEqual(sorted(r["ext"] for r in res), ["m4a", "oga", "opus"])
+
+    def test_files_matching_the_search_come_first(self):
+        body = meta([{"name": "a/door creak.mp3"}, {"name": "b/cat meow.mp3"},
+                     {"name": "c/Dragon Roar 2.mp3"}, {"name": "d/roar of crowd.mp3"}])
+        with mock.patch.object(archive.common, "http_get", return_value=body):
+            res = archive.files("item-1", "dragon roar")
+        names = [r["id"].split("/", 1)[1] for r in res]
+        self.assertEqual(names[:2], ["c/Dragon Roar 2.mp3", "d/roar of crowd.mp3"])
+        self.assertEqual(sorted(names[2:]), ["a/door creak.mp3", "b/cat meow.mp3"])
+
+    def test_files_ranking_happens_before_the_cap(self):
+        many = [{"name": "f%04d.opus" % i} for i in range(archive.MAX_FILES + 50)]
+        many.append({"name": "zz dragon.opus"})
+        with mock.patch.object(archive.common, "http_get", return_value=meta(many)):
+            res = archive.files("item-1", "dragon")
+        self.assertEqual(res[0]["id"], "item-1/zz dragon.opus")
+        self.assertEqual(len(res), archive.MAX_FILES)
+
     def test_file_duration(self):
         res, _ = self._files(meta([
             {"name": "a.mp3", "length": "3:05"}, {"name": "b.mp3", "length": "185.4"},
