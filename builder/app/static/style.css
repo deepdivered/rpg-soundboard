@@ -82,3 +82,5 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
   .labelpages { padding:0; border-radius:0; }
   .hint { display:none; }
 }
+.simkey.sel { outline:3px solid #fff; outline-offset:2px; }
+#simEdit.on { background:#5b3df5; color:#fff; }

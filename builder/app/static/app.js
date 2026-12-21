@@ -246,12 +246,12 @@ function colorPicker(value, onpick, allowDefault = true) {
 }
 
 function renderEditor() {
-  const ed = $("#editor");
+  const ed = currentTab === "sim" && Sim.editing() ? $("#simEditor") : $("#editor");
   ed.innerHTML = "";
   if (!selected) { ed.append(h("p", { class: "hint" }, "Pick a button on the left.")); return; }
   const n = selected;
   let b = btn(n);
-  const set = (fn) => { b = btn(n) || (bank().buttons[String(n)] = { type: "effect" }); fn(b); markDirty(); renderGrid(); renderEditor(); $("#boardMeter").innerHTML = meterHTML(estBytes(), "Estimated size"); };
+  const set = (fn) => { b = btn(n) || (bank().buttons[String(n)] = { type: "effect" }); fn(b); markDirty(); renderGrid(); renderEditor(); $("#boardMeter").innerHTML = meterHTML(estBytes(), "Estimated size"); Sim.preload(); };
   ed.append(h("div", { class: "row" }, h("h3", {}, `Button ${n}` + (build.banks.length > 1 ? ` · bank ${curBank + 1}` : "")),
     h("button", { onclick: () => { delete bank().buttons[String(n)]; markDirty(); renderBoard(); } }, "Clear"),
     build.banks.length > 1 ? h("button", { onclick: () => {
@@ -498,6 +498,18 @@ const Sim = (() => {
   let timer = null, keys = [], lastPress = 0, dimmed = false;
   // what the page can see about sound problems, shown under the grid
   const diag = { failed: [], tap: "", result: "" };
+  let editing = false;
+  function setEditing(on) {
+    editing = on;
+    $("#simEdit").textContent = "Edit mode: " + (on ? "on" : "off");
+    $("#simEdit").classList.toggle("on", on);
+    $("#simEditor").classList.toggle("hidden", !on);
+    $("#simHelp").textContent = on ? "Edit mode: tap a button to change it. Turn edit mode off to play." : "";
+    if (on) renderEditor();
+  }
+  function preload() {
+    banks().forEach((bk) => Object.values(bk.buttons).forEach((b) => { if (!b) return; filesOf(b).forEach((s) => load(s)); (b.scene || []).forEach((s) => s.src && load(s.src)); }));
+  }
   const opt = (k) => build.options[k] !== false;
   const S = (k) => {
     let v = build.settings[k];
@@ -678,7 +690,10 @@ const Sim = (() => {
     const el = $("#simBoard"); el.innerHTML = ""; keys = [];
     for (let n = 1; n <= 32; n++) {
       const k = h("div", { class: "simkey" });
-      const down = (e) => { e.preventDefault(); if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started"; press(n, true); };
+      const down = (e) => {
+        e.preventDefault();
+        if (editing) { selected = n; curBank = cur; renderEditor(); paint(performance.now() / 1000); return; }
+        if (ctx.state === "suspended") ctx.resume(); k.classList.add("down"); diag.tap = `button ${n} (${e.pointerType || "?"})`; diag.result = "no sound started"; press(n, true); };
       const up = (e) => { if (e && e.type === "pointercancel") diag.result += ", then cancelled"; k.classList.remove("down"); press(n, false); };
       k.addEventListener("pointerdown", (e) => { try { k.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ } down(e); });
       k.addEventListener("pointerup", up); k.addEventListener("pointercancel", up);
@@ -705,6 +720,7 @@ const Sim = (() => {
       const f = (x) => Math.round(Math.min(255, x * s * bright * 1.4));
       k.style.background = col ? `rgb(${f((n2 >> 16) & 255)},${f((n2 >> 8) & 255)},${f(n2 & 255)})` : "#111";
       k.textContent = labelText(b);
+      k.classList.toggle("sel", editing && n === selected && curBank === cur);
     }
     $("#simBank").textContent = String(cur + 1) + " of " + banks().length;
     $("#simVol").textContent = Math.round(master * 100) + "%" + (talk < 0.99 ? " (ducked)" : "");
@@ -713,7 +729,8 @@ const Sim = (() => {
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
   $("#simReset").onclick = () => { reset(); drawBoard(); };
-  return { open, reset, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
+  $("#simEdit").onclick = () => setEditing(!editing);
+  return { open, reset, preload, editing: () => editing, stopAll: (hard) => { if (voices.length) stopAll(hard); } };
 })();
 
 // ------------------------------------------------------------------ 5. labels
