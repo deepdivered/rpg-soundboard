@@ -36,11 +36,14 @@ DUCK_SHARE = 0.4      # How far music dips while an effect plays.
                       # 0.4 = drops to 40% of its volume. 1.0 = no dip. 0.0 = silent.
 MASTER_START = 0.8    # Overall volume at power-on, for the volume up/down buttons.
 MASTER_STEP = 0.1     # How much one press of volume up/down changes it.
+TALK_SHARE = 0.15     # While the push-to-duck button is held, everything drops to
+                      # this share of its volume (0.15 = 15%). 0.0 = silent.
 
 # --- Timing ---
 FADE_STEP = 0.01      # Fade speed for fades in and out, crossfades and dips.
                       # 0.01 = about 1 second fade. 0.005 = slower, 0.02 = faster.
 HOLD_TIME = 0.6       # Seconds to hold an effect button before it loops (try 0.4 to 1.0).
+RELEASE_FADE = 0.05   # How fast a "hold" sound fades when you let go (bigger = faster).
 
 # --- How many sounds at once ---
 EFFECT_VOICES = 2     # Effects that can play at the same time over the music.
@@ -57,6 +60,7 @@ MUSIC_COLOR = PURPLE  # Music buttons with no color word in the file name.
 SCENE_COLOR = GREEN   # Scene buttons with no color word in the file name.
 STOP_COLOR = RED      # Stop-all button with no color word in the file name.
 VOLUME_COLOR = TEAL   # Volume up/down buttons with no color word in the file name.
+DUCK_COLOR = SKY      # Push-to-duck button with no color word in the file name.
 BANK_COLORS = [GREEN, BLUE, PINK]  # Bank button color for bank 1, 2 and 3.
 PLAYING_COLOR = WHITE # A button while its sound plays.
 LOOP_COLOR = YELLOW   # An effect button while it loops.
@@ -80,7 +84,7 @@ MUSIC_VOICE = 0
 EFFECT_VOICE_LIST = list(range(1, 1 + EFFECT_VOICES))
 VOICES = 1 + EFFECT_VOICES
 NOT_COLORS = ("BLACK", "WHITE")
-CONTROL_WORDS = ("stop", "scene", "volup", "voldown", "bank")
+CONTROL_WORDS = ("stop", "scene", "volup", "voldown", "bank", "duck")
 
 
 def key_of(index):
@@ -101,6 +105,7 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #   bgm_                          background music
 #   loop                          music repeats
 #   vol40                         this button's volume (0 to 100)
+#   hold                          effect plays only while the button is held
 # Several files with the same number: a random one plays each press.
 # A music button with several files and no "loop" plays them as a shuffled
 # playlist, one after another.
@@ -109,6 +114,7 @@ audio = audioio.AudioOut(board.A1, right_channel=board.A0)
 #   "30 volup.txt"      overall volume up
 #   "29 voldown.txt"    overall volume down
 #   "25 bank.txt"       switch to the next bank of sounds
+#   "27 duck.txt"       hold to drop all sounds low while you talk
 #   "31 scene tavern.txt"  a scene: up to 3 sounds at once. One line per
 #        sound: file name, volume, then loop, once, or random 20-60
 #        (random plays it again every 20 to 60 seconds)
@@ -154,7 +160,7 @@ def folder_buttons(folder):
             else:
                 kind = "effect"
             button = {"files": [], "color": None, "level": None, "kind": kind,
-                      "folder": folder}
+                      "folder": folder, "hold": False}
             found[number - 1] = button
         for word in words:
             upper = word.upper()
@@ -166,6 +172,8 @@ def folder_buttons(folder):
                 button["level"] = min(100, int(upper[3:])) / 100
         if button["kind"] in ("music", "effect") and is_mp3:
             button["files"].append(folder + name)
+            if "hold" in lower:
+                button["hold"] = True
         elif button["kind"] == "scene" and control == "scene" and not button["files"]:
             button["files"].append(folder + name)
     if not any(found):
@@ -189,7 +197,7 @@ def soundboard_txt_buttons():
                 name = name.strip()
                 buttons.append({"files": [name],
                                 "color": eval(color.strip()),  # pylint: disable=eval-used
-                                "level": None, "folder": "",
+                                "level": None, "folder": "", "hold": False,
                                 "kind": "music" if name.startswith("bgm_") else "effect"})
     except OSError:
         print("No numbered files in", SAMPLE_FOLDER, "and no soundboard.txt")
@@ -211,7 +219,8 @@ for bank in BANKS:
             continue
         if b["color"] is None:
             b["color"] = {"music": MUSIC_COLOR, "stop": STOP_COLOR, "scene": SCENE_COLOR,
-                          "volup": VOLUME_COLOR, "voldown": VOLUME_COLOR}.get(b["kind"], EFFECT_COLOR)
+                          "volup": VOLUME_COLOR, "voldown": VOLUME_COLOR,
+                          "duck": DUCK_COLOR}.get(b["kind"], EFFECT_COLOR)
         if b["level"] is None:
             b["level"] = MUSIC_LEVEL if b["kind"] == "music" else EFFECT_LEVEL
 
@@ -346,7 +355,7 @@ for bank_number, bank in enumerate(BANKS):
         if b is None or b.get("checked"):
             continue
         b["checked"] = True  # shared buttons are checked once
-        if b["kind"] in ("stop", "volup", "voldown", "bank"):
+        if b["kind"] in ("stop", "volup", "voldown", "bank", "duck"):
             continue
         good = []
         had_problem = False
@@ -405,6 +414,9 @@ playing = {}           # voice -> slot (bank, button) playing on it
 looping = set()        # voices that loop
 started = []           # effect voices, oldest first
 fading = set()         # voices fading out, stopped when silent
+fast = set()           # voices fading out quickly (hold sounds let go)
+held_play = {}         # key -> voice for "hold" sounds playing while held
+talk = 1.0             # push-to-duck share, 1.0 = normal
 level_now = [0.0] * VOICES   # each voice's current volume (before master)
 level_want = [0.0] * VOICES  # each voice's normal volume
 level_out = [-1.0] * VOICES  # what the mixer was last told
@@ -478,7 +490,7 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False):
     if level is None:
         level = b["level"]
     first = 0.0 if fade_in else level
-    mixer.voice[voice].level = first * master  # set before playing: no volume blip
+    mixer.voice[voice].level = first * master * talk  # set before playing: no volume blip
     try:
         decoder = load(voice, SAMPLE_FOLDER + path)
         mixer.play(decoder, voice=voice, loop=loop)
@@ -494,10 +506,11 @@ def start(voice, slot, loop=None, path=None, level=None, fade_in=False):
         return False
     playing[voice] = slot
     fading.discard(voice)
+    fast.discard(voice)
     looping.discard(voice)
     level_want[voice] = level
     level_now[voice] = first
-    level_out[voice] = first * master
+    level_out[voice] = first * master * talk
     if voice != MUSIC_VOICE:
         if voice in started:
             started.remove(voice)
@@ -513,6 +526,7 @@ def stop(voice):
     slot = playing.pop(voice, None)
     looping.discard(voice)
     fading.discard(voice)
+    fast.discard(voice)
     if voice in started:
         started.remove(voice)
     light(slot)
@@ -591,7 +605,7 @@ def play_extras(now):
 def press_effect(key, slot):
     for v in EFFECT_VOICE_LIST:
         if playing.get(v) == slot:
-            if v in looping:
+            if v in looping and not B(slot)["hold"]:
                 stop(v)       # tap a looping effect to stop it
                 return
             voice = v         # same effect again: restart it
@@ -602,7 +616,10 @@ def press_effect(key, slot):
     if voice in playing:
         stop(voice)
     gc.collect()
-    if start(voice, slot, loop=False):
+    if B(slot)["hold"]:
+        if start(voice, slot, loop=True):  # plays only while held
+            held_play[key] = voice
+    elif start(voice, slot, loop=False):
         holds[key] = (voice, slot, time.monotonic())
 
 
@@ -644,6 +661,8 @@ while True:
             cur_bank = (cur_bank + 1) % len(BANKS)
             holds.clear()
             redraw_all()
+        elif kind == "duck":
+            pass  # works while held, see push-to-duck below
         elif kind in ("volup", "voldown"):
             change = MASTER_STEP if kind == "volup" else -MASTER_STEP
             master = min(1.0, max(0.0, master + change))
@@ -654,6 +673,22 @@ while True:
             press_music(slot)
         else:
             press_effect(key, slot)
+
+    # "hold" sounds fade out when their button is let go
+    for key in list(held_play):
+        if key not in pressed:
+            voice = held_play.pop(key)
+            fading.add(voice)
+            fast.add(voice)
+
+    # Push-to-duck: everything drops low while a duck button is held
+    talking = any(B((cur_bank, k[1] * 8 + k[0])) is not None
+                  and B((cur_bank, k[1] * 8 + k[0]))["kind"] == "duck" for k in pressed)
+    talk_target = TALK_SHARE if talking else 1.0
+    if talk < talk_target:
+        talk = min(talk_target, talk + FADE_STEP * 4)
+    elif talk > talk_target:
+        talk = max(talk_target, talk - FADE_STEP * 4)
 
     # Held effect buttons turn into loops
     for key in list(holds):
@@ -689,6 +724,7 @@ while True:
     dip = any(v in playing and v not in looping and v not in fading
               and kind_on(v) == "effect" for v in EFFECT_VOICE_LIST)
     for v in list(playing):
+        step = RELEASE_FADE if v in fast else FADE_STEP
         if v in fading:
             target = 0.0
         else:
@@ -696,10 +732,10 @@ while True:
             if v == MUSIC_VOICE and dip:
                 target *= DUCK_SHARE
         if level_now[v] < target:
-            level_now[v] = min(target, level_now[v] + FADE_STEP)
+            level_now[v] = min(target, level_now[v] + step)
         elif level_now[v] > target:
-            level_now[v] = max(target, level_now[v] - FADE_STEP)
-        out = level_now[v] * master
+            level_now[v] = max(target, level_now[v] - step)
+        out = level_now[v] * master * talk
         if out != level_out[v]:
             mixer.voice[v].level = out
             level_out[v] = out
