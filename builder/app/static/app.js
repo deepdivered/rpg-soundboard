@@ -364,6 +364,7 @@ function renderEditor() {
 
 let previewEl = null;
 function previewSound(src) {
+  FoPlayer.stop(); // one sound at a time in the picker
   if (previewEl) previewEl.pause();
   previewEl = new Audio("/api/audio?src=" + encodeURIComponent(src) + (cpChoice().stereo ? "&stereo=1" : ""));
   previewEl.play().catch((e) => alert("Can't play: " + e.message));
@@ -473,6 +474,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function foStore(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; }
 }
+function foSrcPref() {
+  const v = foStore("foSources", null);
+  return Array.isArray(v) ? v : FO_SOURCES.map(([k]) => k);
+}
 function foKeep(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* private mode */ } }
 async function foLoadSettings(force) {
   if (!foSettings || force) foSettings = await api("/api/online/settings");
@@ -501,7 +506,10 @@ const FoPlayer = (() => {
     cur = null;
   }
   async function explain(c) {
-    // the audio element can't read the server's {"error": ...}; ask once so Ed sees the real reason
+    // the audio element can't read the server's {"error": ...}; ask once so Ed sees the real reason.
+    // Only once per sample: play() rejecting and the error event both land here, and each fetch reruns yt-dlp.
+    if (c.explained) return;
+    c.explained = true;
     let text = "This sample could not be played. You can still try Save.";
     if (c.url.startsWith("/api/")) {
       const ctl = new AbortController();
@@ -529,11 +537,16 @@ const FoPlayer = (() => {
   audio.addEventListener("ended", stop);
   audio.addEventListener("error", () => { if (cur && audio.getAttribute("src")) explain(cur); });
 
-  // r: a result; btn: its ▶ button; after: the element the player box goes under
-  function toggle(r, btn, after) {
+  // stop only if the playing sample's ▶ is inside el (an Archive item being closed)
+  function stopWithin(el) { if (cur && el.contains(cur.btn)) stop(); }
+
+  // r: a result; btn: its ▶ button; after: the element the player box goes under;
+  // onInfo(info): called when a YouTube lookup tells the license
+  function toggle(r, btn, after, onInfo) {
     const key = r.source + "|" + r.id;
     if (cur && cur.key === key) { stop(); return; }
     stop();
+    if (typeof previewEl !== "undefined" && previewEl) previewEl.pause(); // the picker's own ▶: one sound at a time
     const c = { key, btn, box: h("div", { class: "fo-play" }), url: "" };
     cur = c;
     btn.textContent = "⏹";
@@ -548,6 +561,7 @@ const FoPlayer = (() => {
       const ik = "youtube|" + r.id;
       if (!foInfo.has(ik)) foInfo.set(ik, api("/api/online/info?source=youtube&id=" + encodeURIComponent(r.id)).catch((e) => { foInfo.delete(ik); throw e; }));
       foInfo.get(ik).then((info) => {
+        if (info && onInfo) onInfo(info);
         if (cur !== c || !info || info.embeddable !== false) return;
         say("This video can't play inside other pages, so the server is making the sample (a few seconds)…");
         playUrl(c, foSampleUrl(r));
@@ -559,7 +573,7 @@ const FoPlayer = (() => {
       say("No sample for this one.", "bad");
     }
   }
-  return { toggle, stop };
+  return { toggle, stop, stopWithin };
 })();
 
 function FindOnline(container, opts = {}) {
@@ -576,13 +590,13 @@ function FindOnline(container, opts = {}) {
   goBtn.onclick = () => search();
 
   // --- sources and free switch
-  const wantSrc = foStore("foSources", FO_SOURCES.map(([k]) => k));
+  const wantSrc = foSrcPref();
   const srcTicks = {};
   const srcRow = h("div", { class: "fo-srcs" });
   for (const [k, name] of FO_SOURCES) {
     const cb = h("input", { type: "checkbox", checked: wantSrc.includes(k) });
     cb.onchange = () => {
-      const before = foStore("foSources", FO_SOURCES.map(([kk]) => kk));
+      const before = foSrcPref();
       foKeep("foSources", FO_SOURCES.map(([kk]) => kk).filter((kk) => srcTicks[kk].cb.disabled ? before.includes(kk) : srcTicks[kk].cb.checked));
     };
     const note = h("span", { class: "small" });
@@ -596,7 +610,7 @@ function FindOnline(container, opts = {}) {
   const freeRadio = h("input", { type: "radio", name: freeName, checked: isFree });
   allRadio.onchange = freeRadio.onchange = () => foKeep("foFree", freeRadio.checked);
   const freeRow = h("div", { class: "fo-free" },
-    h("label", {}, allRadio, " Show all"), h("label", {}, freeRadio, " Only free to reuse"),
+    h("label", {}, allRadio, " Show all"), h("label", {}, freeRadio, " Only free", h("span", { class: "fo-long" }, " (CC0 / CC BY / CC BY-NC / Tabletop Audio)")),
     h("span", { class: "small" }, "YouTube and SoundCloud rarely list a license, so they mostly show under Show all."));
 
   // --- save to
@@ -628,10 +642,12 @@ function FindOnline(container, opts = {}) {
   }
   async function loadFolders() {
     try { folders = await api("/api/library-folders"); } catch (e) { saveMsg.className = "small bad"; saveMsg.textContent = e.message; return; }
-    const t = foStore("foSaveTo", {});
+    let t = foStore("foSaveTo", {});
+    if (!t || typeof t !== "object") t = {};
     fillOptions(setSel, folders.settings, t.setting);
     fillOptions(typeSel, folders.types, t.type);
-    if (typeof t.subfolder === "string" && !subIn.value) subIn.value = t.subfolder;
+    // a remembered subfolder only makes sense under the remembered setting
+    if (typeof t.subfolder === "string" && !subIn.value && folders.settings.includes(t.setting)) subIn.value = t.subfolder;
     const none = !folders.settings.length;
     saveMsg.className = none ? "small bad" : "small";
     saveMsg.textContent = none ? "No sound library found on the server, so sounds can't be saved yet." : "";
@@ -650,7 +666,7 @@ function FindOnline(container, opts = {}) {
     const fs = srcTicks.freesound;
     fs.cb.disabled = !keySet;
     if (!keySet) fs.cb.checked = false;
-    else fs.cb.checked = foStore("foSources", FO_SOURCES.map(([k]) => k)).includes("freesound");
+    else fs.cb.checked = foSrcPref().includes("freesound");
     fs.lab.classList.toggle("off", !keySet);
     fs.note.textContent = keySet ? "" : useHere ? " (add your free key on the Find sounds screen)" : " (add your free key below)";
   }
@@ -711,10 +727,15 @@ function FindOnline(container, opts = {}) {
 
   // --- one result: [▶] title / meta [💾 Save], with a status line under it
   function resultRow(r, sub) {
+    const lic = h("span");
+    const showLic = () => {
+      lic.className = "fo-lic" + (r.free ? " free" : "");
+      lic.textContent = !r.license || r.license === "unknown" ? "unknown license, check before sharing" : r.license;
+    };
+    showLic();
     const meta = h("div", { class: "fo-meta" },
       h("span", {}, r.source || ""), h("span", {}, foTime(r.duration)),
-      h("span", { class: "fo-lic" + (r.free ? " free" : "") },
-        !r.license || r.license === "unknown" ? "unknown license, check before sharing" : r.license),
+      lic,
       r.creator ? h("span", {}, "by " + r.creator) : null);
     const title = h("div", { class: "fo-title" }, h("div", { class: "fo-name" }, r.title || "Untitled"), meta);
     const line = h("div", { class: "fo-line small" });
@@ -728,6 +749,7 @@ function FindOnline(container, opts = {}) {
         const show = files.classList.contains("hidden");
         files.classList.toggle("hidden", !show);
         openBtn.textContent = show ? "📂 Close" : "📂 Files";
+        if (!show) FoPlayer.stopWithin(files);
         if (!show || loaded) return;
         line.className = "fo-line small"; line.textContent = "Opening…";
         try {
@@ -741,7 +763,13 @@ function FindOnline(container, opts = {}) {
       return [row, line, files];
     }
     const playBtn = h("button", { class: "fo-playbtn", title: "Play a sample" }, "▶");
-    playBtn.onclick = () => FoPlayer.toggle(r, playBtn, line);
+    // a YouTube lookup on ▶ tells the real license: show it, and send it with Save for the credits line
+    const onInfo = (info) => {
+      if (typeof info.license === "string" && info.license) r.license = info.license;
+      if (typeof info.free === "boolean") r.free = info.free;
+      showLic();
+    };
+    playBtn.onclick = () => FoPlayer.toggle(r, playBtn, line, onInfo);
     const saveBtn = h("button", { class: "primary fo-savebtn" }, "💾 Save");
     saveBtn.onclick = () => doSave(r, saveBtn, line);
     row.append(playBtn, title, saveBtn);
