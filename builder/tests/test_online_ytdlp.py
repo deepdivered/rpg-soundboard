@@ -71,7 +71,7 @@ class SearchTests(unittest.TestCase):
 
     def test_search_soundcloud_command(self):
         res, call = self._search(site="soundcloud", q="rain")
-        self.assertIn("scsearch20:rain", call[0][0])
+        self.assertIn("scsearch10:rain", call[0][0])  # SoundCloud pages are 10
 
     def test_search_maps_youtube(self):
         res, call = self._search()

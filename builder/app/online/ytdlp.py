@@ -15,7 +15,7 @@ from .common import SourceError, make_result
 
 SITES = {
     "youtube": {"name": "YouTube", "prefix": "ytsearch"},
-    "soundcloud": {"name": "SoundCloud", "prefix": "scsearch"},
+    "soundcloud": {"name": "SoundCloud", "prefix": "scsearch", "page_size": 10},  # 20 at once often takes over 13 s
 }
 PAGE_SIZE = 20
 MAX_PAGE = 10
@@ -249,7 +249,7 @@ def _map(site, entry):
 
 
 def search(data_dir, site, q, page):
-    """Up to 20 results for page `page`. yt-dlp can only search 'first N', so ask for 20*page and keep the last 20."""
+    """Up to 20 results (SoundCloud 10) for page `page`. yt-dlp can only search 'first N', so ask for size*page and keep the last page."""
     prefix = _site(site)["prefix"]
     page = _page(page)
     if page is None:
@@ -257,14 +257,15 @@ def search(data_dir, site, q, page):
     q = re.sub(r"\s+", " ", _CTRL.sub(" ", q or "")).strip()
     if not q:
         return []
-    count = PAGE_SIZE * page
+    size = SITES[site].get("page_size", PAGE_SIZE)
+    count = size * page
     args = binary(data_dir) + ["--flat-playlist", "-J", "--no-warnings", "--", "%s%d:%s" % (prefix, count, q)]
     data = _json(_run_scratch(data_dir, args, SEARCH_TIMEOUT, SITES[site]["name"]), SITES[site]["name"])
     entries = data.get("entries")
     if not isinstance(entries, list):
         raise SourceError("%s gave an answer we could not read" % SITES[site]["name"])
     out = []
-    for e in entries[(page - 1) * PAGE_SIZE:count]:
+    for e in entries[(page - 1) * size:count]:
         r = _map(site, e)
         if r:
             out.append(r)
