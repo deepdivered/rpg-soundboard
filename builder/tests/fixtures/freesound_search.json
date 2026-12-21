@@ -1,0 +1,41 @@
+{
+  "count": 3,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 123456,
+      "name": "dragon_roar.wav",
+      "username": "roarmaster",
+      "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+      "duration": 4.25,
+      "previews": {
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/123/123456_555-hq.mp3",
+        "preview-lq-mp3": "https://cdn.freesound.org/previews/123/123456_555-lq.mp3"
+      },
+      "url": "https://freesound.org/people/roarmaster/sounds/123456/"
+    },
+    {
+      "id": 234567,
+      "name": "Cave Drip",
+      "username": "dripper",
+      "license": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "duration": 61.0,
+      "previews": {
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/234/234567_777-hq.mp3"
+      },
+      "url": "https://freesound.org/people/dripper/sounds/234567/"
+    },
+    {
+      "id": 345678,
+      "name": "Sampled Thunder",
+      "username": "stormy",
+      "license": "http://creativecommons.org/licenses/sampling+/1.0/",
+      "duration": 9.5,
+      "previews": {
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/345/345678_888-hq.mp3"
+      },
+      "url": "https://freesound.org/people/stormy/sounds/345678/"
+    }
+  ]
+}
