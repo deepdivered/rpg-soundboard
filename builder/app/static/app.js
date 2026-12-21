@@ -1296,13 +1296,14 @@ const Sim = (() => {
     if (diag.failed.length) $("#simStatus").textContent = `Ready, but ${diag.failed.length} of ${list.length} sounds can't play in this browser (${diag.failed[0]}).`;
     if (!timer) timer = setInterval(tick, 10);
   }
-  function reset() {
+  // keepSounds: the Reset (power) button keeps loaded sounds, like files staying on the board
+  function reset(keepSounds = false) {
     stopAll(true);
     endShow();
     cur = 0; pending = null; sceneOn = null; extras = []; lastFile.clear();
     master = build ? build.settings.master_start : 0.8;
     lastPress = performance.now() / 1000;
-    buffers.clear();
+    if (!keepSounds) buffers.clear();
   }
   function setupVoices() {
     const n = 1 + Math.max(1, Math.min(3, build.settings.effect_voices || 2));
@@ -1649,7 +1650,7 @@ const Sim = (() => {
     if (dg) dg.textContent = `Browser sound: ${ctx ? ctx.state : "not started"}${diag.tap ? ` · last tap: ${diag.tap} → ${diag.result}` : ""}`;
     $("#simNow").textContent = busy().map((v) => `${v === 0 ? "music" : "voice " + v}: button ${voices[v].slot[1]}${voices[v].loop ? " (loop)" : ""}${voices[v].fading ? " (fading)" : ""}`).join("\n") || "Nothing playing.";
   }
-  $("#simReset").onclick = () => { reset(); drawBoard(); powerOn(); };
+  $("#simReset").onclick = () => { reset(true); preload(); drawBoard(); powerOn(); };
   $("#simShow").onclick = () => previewShow();
   $("#simUnlock").onclick = () => { if (ctx) ctx.resume().then(() => $("#simUnlock").classList.add("hidden")); };
   ["pointerup", "touchend", "click", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (ctx && ctx.state !== "running") ctx.resume(); }, { capture: true, passive: true }));
