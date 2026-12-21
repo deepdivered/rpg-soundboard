@@ -722,7 +722,10 @@ function FindOnline(container, opts = {}) {
   // --- browse Tabletop Audio: the whole collection, newest first, filtered by its tags
   const browseBtn = h("button", { class: "fo-browsebtn" }, "📚 Browse Tabletop Audio");
   const browseBox = h("div", { class: "fo-browse hidden" });
-  const BROWSE_GROUPS = [["Setting", ["Fantasy", "Historical", "Horror", "Sci-Fi", "Modern", "Nature"]], ["Kind", ["Ambience", "Music"]]];
+  const BROWSE_GROUPS = [["Setting", ["Fantasy", "Historical", "Horror", "Sci-Fi", "Modern", "Nature"]], ["Kind", ["nomusic", "light", "both", "music"]]];
+  // Tabletop Audio tags most tracks both Ambience and Music, so the kinds come from the mix of tags
+  const KIND_NAMES = { nomusic: "Ambience only", light: "Ambience + light music", both: "Ambience + music", music: "Music only" };
+  const chipName = (group, t) => (group === "Kind" ? KIND_NAMES[t] : t);
   const browseSel = { Setting: "", Kind: "" };
   const browseChips = {};
   const browseStatus = h("div", { class: "small" });
@@ -734,7 +737,7 @@ function FindOnline(container, opts = {}) {
     const rows = BROWSE_GROUPS.map(([group, tags]) => {
       const row = h("div", { class: "fo-chips" }, h("span", { class: "fo-chiplab" }, group));
       for (const t of ["", ...tags]) {
-        const chip = h("button", { class: "fo-chip" + (t === "" ? " on" : "") }, t || "All");
+        const chip = h("button", { class: "fo-chip" + (t === "" ? " on" : "") }, t ? chipName(group, t) : "All");
         chip.onclick = () => {
           browseSel[group] = t;
           for (const c of row.querySelectorAll(".fo-chip")) c.classList.toggle("on", c === chip);
@@ -750,23 +753,30 @@ function FindOnline(container, opts = {}) {
   }
   async function loadBrowse(page) {
     const my = ++browseToken;
-    const tags = Object.values(browseSel).filter(Boolean);
+    const tags = browseSel.Setting ? [browseSel.Setting] : [];
+    const kind = browseSel.Kind;
     browseMore.classList.add("hidden");
     browseStatus.className = "small"; browseStatus.textContent = "Loading…";
-    if (page === 1) { FoPlayer.stopWithin(browseList); browseList.innerHTML = ""; }
+    // keep the old list on screen (faded) until the new one is here: no jump or flicker
+    if (page === 1) browseList.classList.add("fo-loading");
     let d;
-    try { d = await api("/api/online/tta-browse?tags=" + encodeURIComponent(tags.join(",")) + "&page=" + page); } catch (e) {
+    try { d = await api("/api/online/tta-browse?tags=" + encodeURIComponent(tags.join(",")) + "&kind=" + kind + "&page=" + page); } catch (e) {
       if (my !== browseToken) return;
+      browseList.classList.remove("fo-loading");
       browseStatus.className = "small bad"; browseStatus.textContent = e.message; return;
     }
     if (my !== browseToken) return;
     browsePage = page;
     for (const [key, chip] of Object.entries(browseChips)) {
-      const t = key.split("/")[1];
-      if (t && d.tags && typeof d.tags[t] === "number") chip.textContent = t + " (" + d.tags[t] + ")";
+      const [group, t] = key.split("/");
+      const counts = group === "Kind" ? d.kinds : d.tags;
+      if (t && counts && typeof counts[t] === "number") chip.textContent = chipName(group, t) + " (" + counts[t] + ")";
     }
-    for (const r of d.results || []) browseList.append(...resultRow(r, false));
-    browseStatus.textContent = d.total ? d.total + " track" + (d.total === 1 ? "" : "s") + (tags.length ? " (" + tags.join(" + ") + ")" : "") : "Nothing with those tags.";
+    const rows = (d.results || []).flatMap((r) => resultRow(r, false));
+    if (page === 1) { FoPlayer.stopWithin(browseList); browseList.replaceChildren(...rows); browseList.classList.remove("fo-loading"); }
+    else browseList.append(...rows);
+    const what = [...tags, kind ? KIND_NAMES[kind] : ""].filter(Boolean);
+    browseStatus.textContent = d.total ? d.total + " track" + (d.total === 1 ? "" : "s") + (what.length ? " (" + what.join(" + ") + ")" : "") : "Nothing with those choices.";
     browseMore.classList.toggle("hidden", page * FO_PAGE >= (d.total || 0));
   }
   function showBrowse(on) {

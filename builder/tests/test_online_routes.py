@@ -185,11 +185,11 @@ class ReadRouteTests(Base):
     def test_tta_browse(self):
         fake = {"results": [], "total": 0, "tags": {}}
         with mock.patch.object(server.tta, "browse", return_value=fake) as b:
-            r = self.client.get("/api/online/tta-browse?tags=Fantasy,Music&page=2")
+            r = self.client.get("/api/online/tta-browse?tags=Fantasy,Music&page=2&kind=light")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json(), fake)
         b.assert_called_once()
-        self.assertEqual(b.call_args[0][1:], (["Fantasy", "Music"], 2))
+        self.assertEqual(b.call_args[0][1:], (["Fantasy", "Music"], 2, "light"))
 
     def test_tta_browse_site_down(self):
         with mock.patch.object(server.tta, "browse", side_effect=server.online_common.SourceError("down")):

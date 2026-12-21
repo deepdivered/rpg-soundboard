@@ -634,7 +634,8 @@ def online_search():
 def online_tta_browse():
     tags = [t for t in request.args.get("tags", "").split(",") if t.strip()][:5]
     try:
-        return jsonify(tta.browse(os.path.join(DATA, "cache"), [t[:40] for t in tags], page_arg(request.args.get("page", 1))))
+        return jsonify(tta.browse(os.path.join(DATA, "cache"), [t[:40] for t in tags], page_arg(request.args.get("page", 1)),
+                                  request.args.get("kind", "")[:10]))
     except online_common.SourceError as exc:
         return err(source_error("tta", exc), 502)
 

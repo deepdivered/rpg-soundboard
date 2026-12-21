@@ -26,7 +26,9 @@ A small web app (on hal9000) to set up the NeoTrellis M4 soundboard without rena
    ambience, sfx and the like. Internet Archive only shows items tagged as sound effects, ambience or field
    recordings (otherwise it is mostly podcasts and albums);
    **📚 Browse Tabletop Audio** (under the search box) lists its whole collection, newest first, with
-   Setting (Fantasy, Horror, Sci-Fi…) and Kind (Ambience, Music) buttons to narrow it.
+   Setting (Fantasy, Horror, Sci-Fi…) and Kind buttons to narrow it. Tabletop Audio tags most tracks both
+   Ambience and Music, so the kinds come from the mix: Ambience only, Ambience + light music (its "Minimal
+   music" tag), Ambience + music, Music only. Each button's count follows the other choice.
    **💾 Save** puts it where the **Save to** bar points (Setting, Type, and a Folder: one already there, or
    **➕ New folder…**); **Save as…** asks for a place for just that sound. Either way it goes into the sound
    library as an MP3

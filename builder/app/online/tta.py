@@ -238,24 +238,51 @@ def _tags(e):
     return out
 
 
-def browse(cache_dir, tags, page):
-    """The whole collection, newest first, optionally only tracks having every tag in `tags`.
+KINDS = ("nomusic", "light", "both", "music")
 
-    Returns {"results": [...20 per page], "total": n matching, "tags": {tag: count in the whole collection}}.
+
+def kind_of(tags):
+    """How a track sounds, from its tags (most have both Ambience and Music):
+    nomusic = ambience only, light = ambience with minimal music,
+    both = ambience with music, music = music without ambience."""
+    low = {t.lower() for t in tags}
+    music, amb = "music" in low, "ambience" in low
+    if music and not amb:
+        return "music"
+    if music:
+        return "both"
+    if "minimal music" in low:
+        return "light"
+    return "nomusic"
+
+
+def browse(cache_dir, tags, page, kind=None):
+    """The whole collection, newest first, optionally only tracks having every tag in `tags`
+    and of one kind (see kind_of).
+
+    Returns {"results": [...20 per page], "total": n matching, "tags": {tag: count among
+    tracks of the chosen kind}, "kinds": {kind: count among tracks with the chosen tags}}.
     """
     import time
     want = {t.strip().lower() for t in (tags or []) if isinstance(t, str) and t.strip()}
+    kind = kind if kind in KINDS else None
     entries = sorted(catalog(cache_dir, time.time()), key=lambda e: e["num"], reverse=True)
-    counts, hits = {}, []
+    counts, kinds, hits = {}, dict.fromkeys(KINDS, 0), []
     for e in entries:
         tg = _tags(e)
-        for t in tg:
-            counts[t] = counts.get(t, 0) + 1
-        if want <= {t.lower() for t in tg}:
-            hits.append(e)
+        k = kind_of(tg)
+        has_tags = want <= {t.lower() for t in tg}
+        if kind is None or k == kind:
+            for t in tg:
+                counts[t] = counts.get(t, 0) + 1
+        if has_tags:
+            kinds[k] += 1
+            if kind is None or k == kind:
+                hits.append(e)
     try:
         page = max(1, int(page or 1))
     except (TypeError, ValueError):
         page = 1
     start = (page - 1) * PAGE_SIZE
-    return {"results": [_to_result(e) for e in hits[start:start + PAGE_SIZE]], "total": len(hits), "tags": counts}
+    return {"results": [_to_result(e) for e in hits[start:start + PAGE_SIZE]], "total": len(hits),
+            "tags": counts, "kinds": kinds}

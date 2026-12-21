@@ -106,6 +106,25 @@ class SearchTests(unittest.TestCase):
             self.assertEqual([r["title"] for r in tta.browse(self.tmp, ["Sci-Fi"], 1)["results"]], ["Odd One", "Space Bar"])
             self.assertEqual(tta.browse(self.tmp, ["Nope"], 1)["results"], [])
 
+    def test_browse_by_kind(self):
+        entries = [{"num": n, "title": t, "tags": tags, "mp3": "https://sounds.tabletopaudio.com/%d.mp3" % n}
+                   for n, t, tags in ((1, "Quiet Cave", ["Fantasy", "Ambience"]),
+                                      (2, "Soft Inn", ["Fantasy", "Ambience", "Minimal music"]),
+                                      (3, "Big Battle", ["Fantasy", "Ambience", "Music"]),
+                                      (4, "Theme", ["Sci-Fi", "Music"]),
+                                      (5, "Odd", ["Ambience,"]))]
+        with mock.patch.object(tta, "catalog", return_value=entries):
+            got = lambda tags, kind: [r["title"] for r in tta.browse(self.tmp, tags, 1, kind)["results"]]
+            self.assertEqual(got([], "nomusic"), ["Odd", "Quiet Cave"])
+            self.assertEqual(got([], "light"), ["Soft Inn"])
+            self.assertEqual(got([], "both"), ["Big Battle"])
+            self.assertEqual(got([], "music"), ["Theme"])
+            self.assertEqual(got(["Fantasy"], "nomusic"), ["Quiet Cave"])
+            b = tta.browse(self.tmp, ["Fantasy"], 1, "")
+            self.assertEqual(b["kinds"], {"nomusic": 1, "light": 1, "both": 1, "music": 0})  # within Fantasy
+            b = tta.browse(self.tmp, [], 1, "music")
+            self.assertEqual(b["tags"], {"Sci-Fi": 1, "Music": 1})  # settings counted within the kind
+
     def test_browse_pages_of_20(self):
         many = [{"num": n, "title": "T%d" % n, "tags": ["Music"], "mp3": "https://sounds.tabletopaudio.com/%d.mp3" % n}
                 for n in range(1, 46)]
