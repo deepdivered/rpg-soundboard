@@ -1,0 +1,9 @@
+Libraries for older CircuitPython. Library files (.mpy) only work on the
+CircuitPython version they were made for.
+
+- CircuitPython 10 or 11: use the lib folder next to code.py (not these).
+- CircuitPython 8 or 9:  copy lib-8-9 to the board and name it lib.
+- CircuitPython 7:       copy lib-7 to the board and name it lib.
+
+Older versions also need stereo MP3s. Your version is in boot_out.txt on CIRCUITPY.
+Don't copy this older-circuitpython folder to the board.

@@ -205,7 +205,7 @@ Total size: {total:.2f} MB of the board's 8 MB.
 
 def write_zip(build, setup, files, notes, convert, zip_path, board_dir, color_names):
     """Convert sounds and write the zip. convert(src) -> path of a board-ready MP3."""
-    stereo = bool((build.get("export") or {}).get("stereo"))
+    stereo = boardspec.export_stereo(build)
     include_code = (build.get("export") or {}).get("include_code", True)
     entries = []  # (zip name, bytes or path)
     errors = []
@@ -233,11 +233,13 @@ def write_zip(build, setup, files, notes, convert, zip_path, board_dir, color_na
             p = os.path.join(board_dir, name)
             if os.path.exists(p):
                 entries.append((name, p))
-        lib = os.path.join(board_dir, "lib")
+        # lib/ made for the chosen CircuitPython version (.mpy files are version-specific)
+        lib = os.path.join(board_dir, boardspec.export_lib(build))
         for dirpath, _, names in os.walk(lib):
             for name in sorted(names):
                 p = os.path.join(dirpath, name)
-                entries.append((os.path.relpath(p, board_dir).replace(os.sep, "/"), p))
+                rel = os.path.relpath(p, lib).replace(os.sep, "/")
+                entries.append(("lib/" + rel, p))
 
     def size_of(content):
         return len(content) if isinstance(content, bytes) else os.path.getsize(content)
@@ -245,7 +247,9 @@ def write_zip(build, setup, files, notes, convert, zip_path, board_dir, color_na
     total = sum(size_of(c) for _, c in entries)
     readme = README.format(name=build.get("name", ""), made=setup["made"],
                            channels="stereo" if stereo else "mono",
-                           cpnote="" if stereo else " (mono needs CircuitPython 10 or newer)",
+                           cpnote=" for CircuitPython %s" % next(
+                               c[1] for c in boardspec.CP_VERSIONS
+                               if c[0] == boardspec.export_cp(build)).replace(" (recommended)", ""),
                            total=total / 1e6)
     entries.append(("READ ME.txt", readme.encode()))
     tmp = zip_path + ".part"

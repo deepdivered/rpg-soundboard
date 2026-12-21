@@ -274,7 +274,7 @@ def export_build(build_id):
     b = load_build(build_id)
     names = color_names()
     setup, files, notes = exporter.build_plan(b, names)
-    stereo = bool((b.get("export") or {}).get("stereo"))
+    stereo = boardspec.export_stereo(b)
     zp = os.path.join(DATA, "exports", build_id + ".zip")
     report = exporter.write_zip(b, setup, files, notes, lambda s: converted(s, stereo), zp,
                                 BOARD, names)

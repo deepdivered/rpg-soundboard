@@ -341,7 +341,7 @@ function renderEditor() {
 let previewEl = null;
 function previewSound(src) {
   if (previewEl) previewEl.pause();
-  previewEl = new Audio("/api/audio?src=" + encodeURIComponent(src) + (build.export.stereo ? "&stereo=1" : ""));
+  previewEl = new Audio("/api/audio?src=" + encodeURIComponent(src) + (cpChoice().stereo ? "&stereo=1" : ""));
   previewEl.play().catch((e) => alert("Can't play: " + e.message));
 }
 
@@ -467,15 +467,25 @@ function renderOptions() {
   w.append(h("button", { onclick: () => pickSound((p) => { build.welcome = p[0]; markDirty(); renderOptions(); }) }, "Pick welcome sound"));
   const ex = $("#optExport");
   ex.innerHTML = "";
-  const st2 = h("input", { type: "checkbox", checked: !!build.export.stereo });
-  st2.onchange = () => { build.export.stereo = st2.checked; markDirty(); };
+  const cpNow = cpChoice();
+  const cpSel = h("select", {}, ...SPEC.cp_versions.map((c) => h("option", { value: c.key, selected: c.key === cpNow.key }, "CircuitPython " + c.label)));
+  const cpHint = h("div", { class: "hint" });
+  const cpText = () => { cpHint.textContent = (cpChoice().stereo ? "Stereo MP3s (older versions play mono on the left speaker only)." : "Mono MP3s: both speakers, half the size.") + " The zip gets the matching lib folder. Your version is in boot_out.txt on the CIRCUITPY drive."; };
+  cpText();
+  cpSel.onchange = () => { build.export.cp = cpSel.value; build.export.stereo = cpChoice().stereo; cpText(); markDirty(); };
   const code = h("input", { type: "checkbox", checked: build.export.include_code !== false });
   code.onchange = () => { build.export.include_code = code.checked; markDirty(); };
-  ex.append(h("label", { class: "opt" }, st2, h("div", {}, h("div", { class: "t" }, "Stereo MP3s"), h("div", { class: "h" }, "Only for CircuitPython older than 10 (see boot_out.txt). Mono is the default: it plays on both speakers on CircuitPython 10+ and is half the size."))),
+  ex.append(h("div", { class: "field" }, h("label", {}, "CircuitPython on your board"), cpSel, cpHint),
     h("label", { class: "opt" }, code, h("div", {}, h("div", { class: "t" }, "Include the board program"), h("div", { class: "h" }, "Puts code.py, color_names.py and lib/ in the zip. Needed once so the board can read soundboard.json."))));
   const nm = h("input", { value: build.name, maxlength: 80 });
   nm.oninput = () => { build.name = nm.value; markDirty(); };
   ex.append(h("div", { class: "field" }, h("label", {}, "Build name"), nm));
+}
+
+// CircuitPython choice; older builds only had the stereo switch.
+function cpChoice() {
+  const ex = build.export || {};
+  return SPEC.cp_versions.find((c) => c.key === String(ex.cp)) || SPEC.cp_versions.find((c) => c.key === (ex.stereo ? "9" : "10"));
 }
 
 // ------------------------------------------------------------------ 4. simulator
@@ -499,7 +509,7 @@ const Sim = (() => {
 
   function load(src) {
     if (buffers.has(src)) return buffers.get(src);
-    const p = fetch("/api/audio?src=" + encodeURIComponent(src) + (build.export.stereo ? "&stereo=1" : ""))
+    const p = fetch("/api/audio?src=" + encodeURIComponent(src) + (cpChoice().stereo ? "&stereo=1" : ""))
       .then((r) => { if (!r.ok) throw new Error("convert failed"); return r.arrayBuffer(); })
       .then((a) => ctx.decodeAudioData(a))
       .then((buf) => { buffers.set(src, buf); return buf; })

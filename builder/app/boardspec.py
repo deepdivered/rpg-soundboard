@@ -85,6 +85,32 @@ def read_color_names(path):
     return names
 
 
+# CircuitPython on the board -> (label, stereo MP3s?, lib folder inside the board folder).
+# Library .mpy files only load on the version they were made for.
+CP_VERSIONS = [
+    ("10", "10 or 11 (recommended)", False, "lib"),
+    ("9", "8 or 9", True, "older-circuitpython/lib-8-9"),
+    ("7", "7", True, "older-circuitpython/lib-7"),
+]
+
+
+def export_cp(build):
+    """The build's CircuitPython choice. Older builds only had the stereo switch."""
+    ex = build.get("export") or {}
+    cp = str(ex.get("cp") or "")
+    if cp not in [c[0] for c in CP_VERSIONS]:
+        cp = "9" if ex.get("stereo") else "10"
+    return cp
+
+
+def export_stereo(build):
+    return next(c[2] for c in CP_VERSIONS if c[0] == export_cp(build))
+
+
+def export_lib(build):
+    return next(c[3] for c in CP_VERSIONS if c[0] == export_cp(build))
+
+
 def default_build(name):
     return {
         "format": FORMAT,
@@ -94,7 +120,7 @@ def default_build(name):
         "colors": dict({k: d for k, _, d in COLORS}, bank=list(BANK_COLORS),
                        intro_swirl=list(INTRO_SWIRL)),
         "welcome": None,
-        "export": {"stereo": False, "include_code": True},
+        "export": {"cp": "10", "stereo": False, "include_code": True},
         "banks": [{"buttons": {}}],
     }
 
@@ -109,6 +135,7 @@ def spec(color_names):
         "types": [dict(key=k, label=l) for k, l in TYPES],
         "color_names": {k: "#%06x" % v for k, v in color_names.items()
                         if k not in ("BLACK",)},
+        "cp_versions": [dict(key=k, label=l, stereo=st) for k, l, st, _ in CP_VERSIONS],
         "board_bytes": BOARD_BYTES,
         "bitrate": BITRATE,
         "sample_rate": SAMPLE_RATE,

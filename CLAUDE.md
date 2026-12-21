@@ -6,6 +6,7 @@ Ed's soundboard runs on an **Adafruit NeoTrellis M4** (SAMD51, 4x8 buttons, 2 sp
 - `soundboard/NeoTrellis M4/code.py` — the board program (copied to the CIRCUITPY drive root).
 - `soundboard/NeoTrellis M4/color_names.py` — color names usable in file names.
 - `converter/make-board-ready.bat` — Windows drag-and-drop converter (needs ffmpeg: `winget install Gyan.FFmpeg`). Makes mono 22050 Hz 128 kbps MP3s in a `board-ready` folder next to the dropped files, same names. Stored with CRLF (`.gitattributes`: `*.bat -text`).
+- `soundboard/NeoTrellis M4/lib` — libraries for CircuitPython 10/11 (Adafruit bundle 20261219). `older-circuitpython/lib-8-9` and `lib-7` for older boards. .mpy files are version-specific; the app's export setting `export.cp` ("10", "9", "7") picks the lib folder and mono/stereo (`boardspec.CP_VERSIONS`).
 - `README.md` — user guide for all of the below.
 - Work is on branch `soundboard-fixes`. `main` still has the old May 2023 code.
 

@@ -86,7 +86,12 @@ I used the following projects as a basis
     3. Drag and drop the circuit python UF2 into the new drive
 3.  Add the latest versions of the libraries used in this project.
     https://github.com/adafruit/Adafruit_CircuitPython_Bundle/releases/
-    You’ll need to download the right library for the version of CircuitPython you’re using. I’ve included version 7x in this repo as it was the stable version at the time of writing this.
+    You’ll need the libraries made for your version of CircuitPython: library files (.mpy) only load on the version they were made for. This repo has them ready:
+    - **CircuitPython 10 or 11:** `soundboard/NeoTrellis M4/lib` (from the Adafruit bundle of Dec 2026).
+    - **CircuitPython 8 or 9:** `soundboard/NeoTrellis M4/older-circuitpython/lib-8-9` (rename it to `lib` on the board).
+    - **CircuitPython 7:** `soundboard/NeoTrellis M4/older-circuitpython/lib-7` (rename it to `lib` on the board).
+
+    The builder app picks the right one for you: set **CircuitPython on your board** in its Options screen.
 
     For this project you will need the following files and paste them into the **/lib** folder:
 
@@ -99,7 +104,7 @@ I used the following projects as a basis
 
 You can download the entire contents of
 https://github.com/israelperez/heroquest/tree/main/soundboard/images/NeoTrellis%20M4
-and paste it into the root directory of the NeoTrellis. Just be aware that this code is using version 7.x of circuit python, so if you are using another version you will need to grab the correct libraries. It would still be worth while to read the rest of this guide incase you have problems or you want to make customisations. Make sure you understand the copyright and skip to section **5. Ready to use.**.
+and paste it into the root directory of the NeoTrellis. Its `lib` folder is for CircuitPython 10 or 11; for older versions use the matching folder in `older-circuitpython` instead (and don't copy `older-circuitpython` itself to the board). It would still be worth while to read the rest of this guide incase you have problems or you want to make customisations. Make sure you understand the copyright and skip to section **5. Ready to use.**.
 
 ## 2. Prepare the Audio files
 
