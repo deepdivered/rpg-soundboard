@@ -303,6 +303,7 @@ function renderEditor() {
       h("button", { onclick: () => previewSound(s.src) }, "▶"),
       h("button", { onclick: () => set((x) => x.sounds.splice(i, 1)) }, "✕"))));
     ed.append(h("div", { class: "field" }, h("label", {}, b.type === "music" ? "Sounds (several = playlist)" : "Sounds (several = a random one each press)"), box,
+      h("p", { class: "hint" }, "Your original files, by their own names. The board gets MP3 copies made from them when you export."),
       h("button", { class: "primary", onclick: () => pickSound((picked) => set((x) => { x.sounds = (x.sounds || []).concat(picked); if (!x.label && picked[0]) x.label = labelFromSound({ sounds: picked }); })) }, "+ Add sound")));
   }
   if (b.type === "scene") {
