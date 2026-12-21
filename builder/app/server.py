@@ -22,14 +22,21 @@ import time
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
+import concurrent.futures
+
 import boardspec
 import exporter
+from online import archive, common as online_common, freesound, save, settings, tta, ytdlp
 
 DATA = os.environ.get("DATA_DIR", "/data")
 BOARD = os.environ.get("BOARD_DIR", "/board")
 # "Label=/path;Label2=/path2": folders on the server to pick sounds from
 ROOTS_ENV = os.environ.get("SOUND_ROOTS", "Sound folder=/data/sound-folder;"
                            "Repo samples=/board/samples")
+# The sorted sound library that "Find sounds" saves into. Also listed in SOUND_ROOTS under
+# LIBRARY_LABEL so saved sounds can be picked like any server folder.
+LIBRARY = os.environ.get("LIBRARY_DIR", "/library")
+LIBRARY_LABEL = "Sound library"
 AUDIO_EXT = {".mp3", ".wav", ".ogg", ".oga", ".flac", ".m4a", ".aac", ".opus", ".aif",
              ".aiff", ".wma", ".webm"}
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -365,6 +372,238 @@ def audio():
     except RuntimeError as exc:
         return jsonify({"error": str(exc)}), 422
     return send_file(out, mimetype="audio/mpeg", max_age=3600)
+
+
+# ------------------------------------------------------------------ find sounds online
+SOURCE_TIMEOUT = 15          # seconds one source may take before it is reported as too slow
+SEARCH_CACHE_SECONDS = 600
+MAX_PAGE = 50
+SOURCES = ["tta", "freesound", "archive", "youtube", "soundcloud"]
+SOURCE_NAMES = {"tta": "Tabletop Audio", "freesound": "Freesound", "archive": "Internet Archive",
+                "youtube": "YouTube", "soundcloud": "SoundCloud"}
+JOBS = save.JobStore()
+_search_cache = {}
+_search_lock = threading.Lock()
+
+
+def clear_search_cache():
+    with _search_lock:
+        _search_cache.clear()
+
+
+def err(message, code):
+    return jsonify({"error": message}), code
+
+
+def page_arg(raw):
+    """page from the query string: a whole number from 1 to MAX_PAGE (anything odd -> 1)."""
+    try:
+        page = int(raw)
+    except (ValueError, TypeError, OverflowError):
+        return 1
+    return min(max(page, 1), MAX_PAGE)
+
+
+def run_source(src, q, free, page):
+    if src == "tta":
+        return tta.search(os.path.join(DATA, "cache"), q, page)
+    if src == "freesound":
+        return freesound.search(settings.load(DATA).get("freesound_key"), q, free, page)
+    if src == "archive":
+        return archive.search(q, free, page)
+    res = ytdlp.search(DATA, src, q, page)
+    return [r for r in res if r.get("free")] if free else res
+
+
+def source_error(src, exc):
+    """Plain message for one source's slot. Never the Freesound key, never a traceback."""
+    name = SOURCE_NAMES[src]
+    if isinstance(exc, online_common.SourceError):
+        msg = str(exc)
+        if msg in (freesound.KEY_MISSING, freesound.KEY_REJECTED):
+            return msg
+        return "can't reach %s right now (%s)" % (name, msg)
+    if isinstance(exc, concurrent.futures.TimeoutError):
+        return "can't reach %s right now (it was too slow)" % name
+    return "can't reach %s right now" % name
+
+
+@app.get("/api/online/search")
+def online_search():
+    q = re.sub(r"\s+", " ", request.args.get("q", "")).strip()[:200]
+    if not q:
+        return err("type something to search for", 400)
+    wanted = [s.strip() for s in request.args.get("sources", ",".join(SOURCES)).split(",")]
+    sources = [s for s in SOURCES if s in wanted]
+    if not sources:
+        return err("pick at least one place to search", 400)
+    free = request.args.get("free") == "1"
+    page = page_arg(request.args.get("page", 1))
+    now_t = time.monotonic()
+    results, errors, todo = {}, {}, []
+    with _search_lock:
+        for key in [k for k, v in _search_cache.items() if now_t - v[0] > SEARCH_CACHE_SECONDS]:
+            del _search_cache[key]
+        for s in sources:
+            hit = _search_cache.get((s, q.lower(), free, page))
+            if hit:
+                results[s] = copy.deepcopy(hit[1])
+            else:
+                todo.append(s)
+    if todo:
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(todo))
+        try:
+            futs = {s: pool.submit(run_source, s, q, free, page) for s in todo}
+            concurrent.futures.wait(futs.values(), timeout=SOURCE_TIMEOUT)
+            for s, f in futs.items():
+                if not f.done():
+                    errors[s] = source_error(s, concurrent.futures.TimeoutError())
+                    continue
+                try:
+                    res = f.result()
+                    if not isinstance(res, list):
+                        raise TypeError("not a list")
+                except Exception as exc:  # one source never breaks the search
+                    errors[s] = source_error(s, exc)
+                    continue
+                results[s] = res
+                with _search_lock:
+                    _search_cache[(s, q.lower(), free, page)] = (time.monotonic(),
+                                                                copy.deepcopy(res))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+    return jsonify({"results": results, "errors": errors})
+
+
+@app.get("/api/online/archive-files")
+def online_archive_files():
+    try:
+        return jsonify(archive.files(request.args.get("id", "")))
+    except online_common.SourceError as exc:
+        return err(str(exc), 502)
+
+
+def yt_site_and_id():
+    """(site, id) from the query string, or None if either is not acceptable."""
+    site = request.args.get("source", "")
+    ident = request.args.get("id", "")
+    if site not in ("youtube", "soundcloud"):
+        return None
+    try:
+        ytdlp.page_url(site, ident)
+    except online_common.SourceError:
+        return None
+    return site, ident
+
+
+@app.get("/api/online/sample-audio")
+def online_sample_audio():
+    picked = yt_site_and_id()
+    if picked is None:
+        return err("samples are made only for YouTube and SoundCloud results", 400)
+    try:
+        stream = ytdlp.sample_stream(DATA, *picked)
+    except online_common.SourceError as exc:
+        return err(str(exc), 502)
+
+    def body():
+        try:
+            while True:
+                chunk = stream.stdout.read(16384)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            stream.close()
+
+    resp = app.response_class(body(), mimetype="audio/mpeg", direct_passthrough=True)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.call_on_close(stream.close)
+    return resp
+
+
+@app.get("/api/online/info")
+def online_info():
+    picked = yt_site_and_id()
+    if picked is None:
+        return err("that is not a YouTube or SoundCloud result", 400)
+    try:
+        return jsonify(ytdlp.info(DATA, *picked))
+    except online_common.SourceError as exc:
+        return err(str(exc), 502)
+
+
+@app.post("/api/online/save")
+def online_save():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return err("nothing to save", 400)
+    try:
+        result = save.check_result(body.get("result"))
+    except online_common.SourceError as exc:
+        return err(str(exc), 400)
+    try:
+        folder = save.target_folder(LIBRARY, body.get("setting"), body.get("type"),
+                                    body.get("subfolder"))
+    except save.TargetError as exc:
+        return err(str(exc), 400)
+    save.sweep_once(LIBRARY)
+    job = save.start(JOBS, result, folder, data_dir=DATA, library_root=LIBRARY,
+                     label=LIBRARY_LABEL)
+    return jsonify({"job": job})
+
+
+@app.get("/api/online/job/<job_id>")
+def online_job(job_id):
+    st = JOBS.get(job_id)
+    if st is None:
+        return err("no such save", 404)
+    return jsonify(st)
+
+
+@app.get("/api/online/settings")
+def online_settings():
+    return jsonify(settings.public(settings.load(DATA)))
+
+
+@app.put("/api/online/settings")
+def online_settings_put():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "freesound_key" not in body:
+        return err("nothing to change", 400)
+    key = body["freesound_key"]
+    if key is not None and not isinstance(key, str):
+        return err("the key must be text", 400)
+    key = (key or "").strip()
+    if len(key) > 200:
+        return err("that key is too long", 400)
+    with LOCK:
+        d = settings.load(DATA)
+        if key:
+            d["freesound_key"] = key
+        else:
+            d.pop("freesound_key", None)
+        settings.save(DATA, d)
+    clear_search_cache()
+    return jsonify(settings.public(d))
+
+
+@app.post("/api/online/update-ytdlp")
+def online_update_ytdlp():
+    try:
+        version = ytdlp.update(DATA)
+    except online_common.SourceError as exc:
+        return err(str(exc), 502)
+    with LOCK:
+        d = settings.load(DATA)
+        d["ytdlp_version"] = version
+        settings.save(DATA, d)
+    return jsonify({"version": version})
+
+
+@app.get("/api/library-folders")
+def library_folders():
+    return jsonify(online_common.library_folders(LIBRARY))
 
 
 if __name__ == "__main__":
