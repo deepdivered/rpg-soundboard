@@ -254,7 +254,7 @@ function closeEditor() { saveNow(); selected = null; renderGrid(); renderEditor(
 function renderEditor() {
   const ed = $("#editor");
   ed.innerHTML = "";
-  if (!selected) { ed.append(h("p", { class: "hint" }, "Pick a button on the left.")); return; }
+  if (!selected) { ed.append(h("p", { class: "hint" }, "Tap a button on the grid to change it.")); return; }
   const n = selected;
   let b = btn(n);
   const set = (fn) => { b = btn(n) || (bank().buttons[String(n)] = { type: "effect" }); fn(b); markDirty(); renderGrid(); renderEditor(); $("#boardMeter").innerHTML = meterHTML(estBytes(), "Estimated size"); Sim.preload(); };

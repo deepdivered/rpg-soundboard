@@ -92,3 +92,16 @@ pre.json { background:#0f0f14; padding:10px; border-radius:8px; max-height:340px
 .key .lab, .simkey { font-weight:800; font-size:13px; line-height:1.1;
   text-shadow:-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 4px #000; }
 .simkey { align-items:center; overflow:hidden; word-break:break-word; }
+/* the 4x8 grid fits the screen width (phones included) instead of fixed-size keys */
+.grid, .simboard { box-sizing:border-box; width:100%; max-width:680px; grid-template-columns:repeat(8, minmax(0, 1fr));
+  gap:clamp(4px, 1.2vw, 10px); padding:clamp(6px, 2vw, 16px); }
+.key, .simkey { box-sizing:border-box; width:auto; height:auto; aspect-ratio:1; min-width:0; }
+.key .lab, .simkey { font-size:clamp(8px, 2.5vw, 13px); }
+.key .num, .key .typ { font-size:clamp(7px, 1.8vw, 10px); }
+.boardwrap > div:first-child, .simwrap > .simboard { flex:1 1 340px; min-width:0; max-width:680px; }
+@media (max-width:600px) {
+  main { padding:8px; }
+  .key { padding:2px; border-width:1px; }
+  .key .typ { display:none; }
+  .editor { min-width:0; width:100%; box-sizing:border-box; }
+}
