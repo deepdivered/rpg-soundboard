@@ -1325,7 +1325,16 @@ const Sim = (() => {
   const buttonRestarts = (b) => (typeof b.restart === "boolean" ? b.restart : b.type === "effect");
   const buttonPlaylist = (b) => filesOf(b).length > 1 && (b.play ? b.play === "playlist" : b.type === "music" && !b.loop);
   const banks = () => (opt("banks") ? build.banks : build.banks.slice(0, 1));
-  const B = (slot) => { const b = (banks()[slot[0]] || {}).buttons?.[String(slot[1])]; return b && b.type ? b : null; };
+  // like code.py's apply_mode at boot: a button's mode sets play / restart / hold, so a
+  // button saved with only "mode" (SoundPad builds) plays the same here as on the board
+  const withMode = (b) => {
+    if (!b.mode || !MODES[b.mode] || !["music", "effect"].includes(b.type)) return b;
+    const x = { ...b };
+    for (const [k, v] of Object.entries(MODES[b.mode])) { if (v == null) delete x[k]; else x[k] = v; }
+    if (b.mode === "loop" || b.mode === "hold") x.hold_loop = false;
+    return x;
+  };
+  const B = (slot) => { const b = (banks()[slot[0]] || {}).buttons?.[String(slot[1])]; return b && b.type ? withMode(b) : null; };
   const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
 
   function load(src) {
